@@ -71,4 +71,4 @@ Book book = mapper.readValue(res.body(), Book.class);
 ## 练习
 
 1. **测一测坏掉的 JSON**：加一条 `Stub` 测试，让 `/books/1` 返回状态码 `200`，但正文是 `"not-json"`，确认 `(try fetch(1)).is_err()` 为真。
-2. **支持指定书号**：改造 `main`，让 `blood run -- live 2` 能读取第二个命令行参数并转成 `u64`（如果没传就默认查 `1`）。启动第 6 章的服务后运行它，应该能看到 `#2 Java`。
+2. **支持指定书号**：改造 `main`，让 `blood run -- live 2` 能读取第二个命令行参数并转成 `u64`（如果没传就默认查 `1`）。启动[第 6 章的服务](../06-api/)后运行它，应该能看到 `#2 Java`。
