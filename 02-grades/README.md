@@ -8,7 +8,7 @@
 
 假设小夏考了 0 分，而小林根本没来参加考试。用 `Map` 来查成绩，就能把这两种情况分得明明白白：
 
-```blood
+```rust
 test "look up a score" {
     let scores: Map<str, u64> = Map.new()
     scores.insert("小夏", 0)
@@ -23,13 +23,13 @@ test "look up a score" {
 
 全班成绩按录入顺序存在 `Vec` 里，每个 `Student` 结构体带上姓名和分数两个字段：
 
-```blood
+```rust
 priv struct Student { name: str, score: u64 }
 ```
 
 `main` 里准备了两条示例数据来算平均分：
 
-```blood
+```rust
 let classroom: Vec<Student> = [
     Student { name: "小林", score: 85 },
     Student { name: "小夏", score: 90 },
@@ -38,7 +38,7 @@ let classroom: Vec<Student> = [
 
 这里顺手标明了类型 `Vec<Student>`——如果不写，Blood 会把这种方括号字面量推断成定长数组。
 
-```blood
+```rust
 priv fn average(classroom: Vec<Student>) -> Option<u64> {
     if classroom.is_empty() { return .None }
     let total: u64 = 0
@@ -51,7 +51,7 @@ priv fn average(classroom: Vec<Student>) -> Option<u64> {
 
 ## 从名单建索引
 
-```blood
+```rust
 priv fn index_scores(classroom: Vec<Student>) -> Map<str, u64> {
     let scores: Map<str, u64> = Map.new()
     for student in classroom {

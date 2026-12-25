@@ -10,7 +10,7 @@
 
 规则很简单：用户压根没传端口时，默认用 `8080`；只要传了，哪怕只传了两个空格，也要认真检查它是不是合法端口。
 
-```blood
+```rust
 test "blank port" {
     assert endpoint(.None).value()? == "http://localhost:8080"
     assert endpoint(.Some("  ")).error()? == .Invalid
@@ -58,7 +58,7 @@ endpoint                   Result<str, PortError>    把拼好的地址或错误
 
 Blood 里的普通 `str` 没有 Java 那种随处可见的 `null`。如果一个字符串“可能不存在”，就必须显式把类型写成 `Option<str>`。以点号开头的 `.Some` 和 `.None` 是枚举分支的简写，编译器会根据上下文自动推断它属于 `Option`。
 
-```blood
+```rust
 let missing: Option<str> = .None
 let empty: Option<str> = .Some("")
 let actual: Option<str> = .Some("3000")
@@ -78,7 +78,7 @@ let actual: Option<str> = .Some("3000")
 
 ### Option 上的单问号
 
-```blood
+```rust
 priv fn normalize(move raw: Option<str>) -> Option<str> {
     let text = raw?
     .Some(text.trim())
@@ -87,7 +87,7 @@ priv fn normalize(move raw: Option<str>) -> Option<str> {
 
 这里的 `raw?` 就像个小开关：如果 `raw` 是 `.Some(" 3000 ")`，就把里面的字符串取出来赋给 `text`；要是碰上 `.None`，整个 `normalize` 直接在原地返回 `.None`，下面那行压根不执行。把它拆开写成等价的控制流，其实就是：
 
-```blood
+```rust
 let .Some(text) = raw else { return .None }
 ```
 
@@ -105,7 +105,7 @@ static Optional<String> normalize(Optional<String> raw) {
 
 先看下面这两行代码，心里猜一下：如果用户输入 `"abc"`，两行分别会算出什么？
 
-```blood
+```rust
 let text = normalize(move raw) ?? "8080"
 let port = parse_port(text) ?? 8080
 ```
@@ -125,7 +125,7 @@ String other = normalize(raw).orElseGet(() -> loadDefault());
 
 `Option` 只能告诉你“没有”，却没法说清“为什么错”。这时候就要先定义自己的错误枚举，并在函数签名里声明可能抛出它：
 
-```blood
+```rust
 @derive(Copy, Eq)
 priv enum PortError { Invalid, OutOfRange }
 
@@ -147,7 +147,7 @@ priv fn parse_port(text: str) -> u64 fails { PortError } {
 
 ### 可能失败的调用后面也能写 ?
 
-```blood
+```rust
 priv fn configured_port(move raw: Option<str>) -> u64 fails { PortError } {
     let text = normalize(move raw) ?? "8080"
     parse_port(text)?
@@ -160,7 +160,7 @@ priv fn configured_port(move raw: Option<str>) -> u64 fails { PortError } {
 
 比比看下面这两个函数签名：
 
-```blood
+```rust
 // parse_port(text: str) -> u64 fails { PortError }
 // endpoint(move raw: Option<str>) -> Result<str, PortError>
 ```
@@ -169,7 +169,7 @@ priv fn configured_port(move raw: Option<str>) -> u64 fails { PortError } {
 
 `Result<T, E>` 有 `.Ok(T)` 和 `.Err(E)` 两个分支，两边都带着数据。能把具体的出错原因带在身上，正是它和 `Option<T>` 最大的区别。
 
-```blood
+```rust
 priv fn endpoint(move raw: Option<str>) -> Result<str, PortError> {
     let result: Result<u64, PortError> = try configured_port(move raw)
     let port = result?
@@ -183,7 +183,7 @@ priv fn endpoint(move raw: Option<str>) -> Result<str, PortError> {
 
 其实上面第 2、3 两行合在一起，等价于下面这段更直白的 `match`：
 
-```blood
+```rust
 match result {
     .Ok(port) => .Ok("http://localhost:$port"),
     .Err(error) => .Err(error),
@@ -194,7 +194,7 @@ match result {
 
 在 Blood 0.0.23 中，下面这两种“失败时用 8080 兜底”的写法都能编译通过，但注意它们左边的类型完全不同：
 
-```blood
+```rust
 let a = parse_port("abc") ?? 8080
 
 let result: Result<u64, PortError> = try parse_port("abc")

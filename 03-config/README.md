@@ -8,14 +8,14 @@
 
 `std.json.decode<Config>` 可以把一段 JSON 文本直接转成 `Config` 结构体。只要在定义上面挂一个 `@derive(std.Json)`，编译器就会按字段名和类型帮你把序列化逻辑生成好：
 
-```blood
+```rust
 @derive(std.Json)
 priv struct Config { name: str, port: u16 }
 ```
 
 写测试时甚至不用准备磁盘文件，直接喂一段字符串进去就能试：
 
-```blood
+```rust
 test "read the port" {
     let text = r#"{"name":"Cyper","port":8080}"#
     let config = std.json.decode<Config>(text)?
@@ -27,7 +27,7 @@ test "read the port" {
 
 ## 从文件读取配置
 
-```blood
+```rust
 priv fn load(path: str) -> Config needs { std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let text = std.sys.Fs.read_text(path)?
@@ -47,7 +47,7 @@ priv fn load(path: str) -> Config needs { std.sys.Fs }
 
 读完配置，程序会重新把它编码成 JSON，再写到 `config.out.json` 里：
 
-```blood
+```rust
 let config = load("config.json")?
 let json = std.json.encode(config)
 std.sys.write_text("config.out.json", json)?

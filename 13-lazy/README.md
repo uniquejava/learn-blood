@@ -15,7 +15,7 @@
 
 哪怕直接把三行拆开写成先筛选再加分再查找，前面的 `filter` 和 `map` 依然会把 `90` 和 `100` 一并算完塞进新向量里（这也是[第 12 章](../12-closures/)演示过的立即求值行为）：
 
-```blood
+```rust
 let scores: Vec<u64> = [55, 60, 85, 90, 100]
 let passed = scores.filter { x => x >= 60 }
 let adjusted = passed.map { x => x + 5 }
@@ -56,7 +56,7 @@ next → 90，已读 3 项
 
 在终端跑一遍 `blood show std.Iter`，就能看到迭代器协议长啥样：
 
-```blood
+```rust
 pub trait std.Iter<T> {
     fn next(mut s: Self) -> Option<T> from {}
 }
@@ -70,7 +70,7 @@ pub trait std.Iter<T> {
 
 先用标准库现成的范围迭代器练练手（把下面几行扔进 `test` 块里就能跑）：
 
-```blood
+```rust
 let it = std.iter.range(0, 1000000000)
 assert it.next() == .Some(0)
 assert it.next() == .Some(1)
@@ -84,7 +84,7 @@ assert it.next() == .Some(1)
 
 下面这段代码摘自 [main.blood](main.blood)：
 
-```blood
+```rust
 priv struct Adjusted {
     scores: Vec<u64>
     pos: u64
@@ -106,7 +106,7 @@ impl std.Iter<u64> for Adjusted {
 
 用的时候就像这样：
 
-```blood
+```rust
 let it = Adjusted { scores: move scores, pos: 0 }
 while it.next() is .Some(value) {
     if value >= 90 { break }
@@ -124,7 +124,7 @@ while it.next() is .Some(value) {
 
 来看一个直观的边界测试：第一遍调 `next()` 会一口气跳过 `55` 和 `59`，直接把 `85` 加到 `90` 吐出来；此时一共只看了前三项，最后那个 `100` 压根还没碰：
 
-```blood
+```rust
 test "skip two failing grades" {
     let it = Adjusted { scores: [55, 59, 85, 100], pos: 0 }
     assert it.next() == .Some(90)
@@ -173,7 +173,7 @@ console.log(it.next()); // { value: 90, done: false }
 
 ### Blood · 用 next 拉取
 
-```blood
+```rust
 let it = Adjusted { scores: move scores, pos: 0 }
 while it.next() is .Some(value) {
     if value >= 90 { break }
@@ -243,7 +243,7 @@ for (const x of adjusted(scores)) {
 
 ### 写法 A · 先存再算
 
-```blood
+```rust
 let passed = scores.filter { x => x >= 60 }
 let adjusted = passed.map { x => x + 5 }
 let total = adjusted.fold(0, { acc, x => acc + x })
@@ -253,7 +253,7 @@ let total = adjusted.fold(0, { acc, x => acc + x })
 
 ### 写法 B · 让游标逐项产出
 
-```blood
+```rust
 let total: u64 = 0
 while it.next() is .Some(value) { total += value }
 ```
@@ -262,7 +262,7 @@ while it.next() is .Some(value) { total += value }
 
 ### 写法 C · 把三个操作放进一个 for
 
-```blood
+```rust
 let total: u64 = 0
 for x in scores {
     if x >= 60 { total += x + 5 }
@@ -273,7 +273,7 @@ for x in scores {
 
 ### 写法 D · 标准库的融合函数
 
-```blood
+```rust
 let total = std.iter.filter_map_fold<u64, u64, u64>(
     scores.view_of(), 0,
     { x => x >= 60 },

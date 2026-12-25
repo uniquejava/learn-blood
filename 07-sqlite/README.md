@@ -14,7 +14,7 @@ Blood -> Blood 2 -> (empty)
 
 开库和建表的写法非常干净：
 
-```blood
+```rust
 let db = bsqlite.Database.open_memory_rw()?
 defer bsqlite.Database.close(move db)
 
@@ -27,7 +27,7 @@ let _ = db.exec("CREATE TABLE books(id INTEGER PRIMARY KEY, title TEXT NOT NULL)
 
 如果书名叫 `Reader's Guide`，中间带了个单引号，直接拼 SQL 字符串肯定会炸。正确的做法是把书名作为参数交给 SQLite，让驱动自己处理转义：
 
-```blood
+```rust
 let params: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text(title)]
 let _ = db.exec_params("INSERT INTO books VALUES (1, ?)", params.view_of())?
 ```
@@ -36,7 +36,7 @@ let _ = db.exec_params("INSERT INTO books VALUES (1, ?)", params.view_of())?
 
 ## 查询第一行
 
-```blood
+```rust
 priv fn read_title(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows = db.query("SELECT title FROM books WHERE id = 1")?
     let .Some(cell) = rows.cell(0, 0) else { return "(empty)" }
@@ -48,7 +48,7 @@ priv fn read_title(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails {
 
 ## 更新和删除
 
-```blood
+```rust
 let before = read_title(mut db)?
 let _ = db.exec("UPDATE books SET title = 'Blood 2' WHERE id = 1")?
 let after = read_title(mut db)?
@@ -58,7 +58,7 @@ let _ = db.exec("DELETE FROM books WHERE id = 1")?
 
 `demo` 按操作顺序返回三个时刻的书名：第一个保留了插入时的单引号，第二个是改名后的结果，第三个则证实记录已经被删掉了。
 
-```blood
+```rust
 test "a quote in the title" {
     provide { std.sys.MemFs } {
         let states = demo("Reader's Guide")?

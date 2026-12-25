@@ -17,7 +17,7 @@ sum=160 fallback=0
 
 先看 [main.blood](main.blood) 里的 `demo`，它把数字 `21` 和一段乘法逻辑一块丢给 `spawn`：
 
-```blood
+```rust
 let handle = match std.sys.Thread.spawn(21u64, { move x => x * 2 }) {
     .Ok(thread) => thread,
     .Err(err) => fail err.error,
@@ -83,7 +83,7 @@ rejected linear_not_consumed: linear value `handle` must be consumed before scop
 
 [错误版](labs/move.bad)想让工作线程返回成绩条数，并在主线程里拿旧变量 `scores` 核对：
 
-```blood
+```rust
 assert std.sys.Thread.join(move handle) == scores.len()
 ```
 
@@ -95,7 +95,7 @@ assert std.sys.Thread.join(move handle) == scores.len()
 
 假如线程创建干脆失败了呢？在下面这个测试里，我们故意禁止创建任何子线程，第一块 `[59, 60]` 算得 65，第二块 `[90]` 算得 95，两块都退回给主线程亲自算，所以 `fallback` 等于 2：
 
-```blood
+```rust
 test "two batches without worker threads" {
     provide { std.sys.Threads.Denied } {
         let report = parallel([[59, 60], [90]])
@@ -117,7 +117,7 @@ sum=33800000 fallback=4
 
 奥秘就在 `main.blood` 里的 `denied` 借用了[第 9 章](../09-injection/)学的 `provide`——直接给同一份 `parallel` 代码塞入 `std.sys.Threads.Denied`，不用真把系统线程耗光，就能稳稳测试创建失败的分支：
 
-```blood
+```rust
 match std.sys.Thread.spawn(move chunk, { move scores => sum(scores) }) {
     .Ok(handle) => handles.push(move handle),
     .Err(err) => {

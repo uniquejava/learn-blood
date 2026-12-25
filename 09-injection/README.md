@@ -8,7 +8,7 @@
 
 假设一本书定价 4000 分，普通配送要收 600 分运费。用 `provide` 把运费策略换成包邮，算总价的函数依然是同一个 `total`：
 
-```blood
+```rust
 test "one book with two shipping policies" {
     provide { Catalog.Store, Shipping.Standard } {
         assert total(1) == 4600
@@ -38,7 +38,7 @@ test "one book with two shipping policies" {
 
 先把“查单价”和“算运费”两件事抽象成服务接口：
 
-```blood
+```rust
 pub service Catalog {
     fn price() -> u64
 }
@@ -54,7 +54,7 @@ pub service Shipping {
 
 契约定好了，接下来用 `layer` 写出具体实现：
 
-```blood
+```rust
 pub layer Shipping.Standard: Shipping {
     fn fee(subtotal: u64) -> u64 {
         if subtotal >= 10000 { 0 } else { 600 }
@@ -76,7 +76,7 @@ pub layer Shipping.Free: Shipping {
 
 先把源码里的 `CheckoutNeeds` 展开，看看这一串调用链里每个函数到底依赖谁：
 
-```blood
+```rust
 priv fn subtotal(quantity: u64) -> u64 needs { Catalog } {
     Catalog.price() * quantity
 }
@@ -107,7 +107,7 @@ receipt(2)                依赖 Catalog、Shipping
 
 当然，如果一个函数本来只是想格式化收据，完全没必要把服务依赖背在身上——把算钱的部分提出来交给调用方，就能写出一个干干净净的纯函数：
 
-```blood
+```rust
 priv fn format_receipt(quantity: u64, amount: u64) -> str {
     "共 $quantity 本，实付 $amount 分"
 }
@@ -119,7 +119,7 @@ priv fn format_receipt(quantity: u64, amount: u64) -> str {
 
 如果好几个函数老是成双成对地用到同一批服务，写起来难免啰嗦。[源码](main.blood)里用 `bundle` 给这两组常客各自起了个好记的名字：
 
-```blood
+```rust
 priv bundle CheckoutNeeds = { Catalog, Shipping }
 priv bundle Store = { Catalog.Store, Shipping.Standard }
 ```
@@ -135,7 +135,7 @@ priv bundle Store = { Catalog.Store, Shipping.Standard }
 
 ## 用 provide 选择实现
 
-```blood
+```rust
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     provide { Store } {
         std.sys.Stdio.write_out("普通订单：${receipt(2)}\n")?
@@ -154,7 +154,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 
 回到刚刚提到的 `Catalog.Fixture`（单价 5000 分）。买两本正好凑够 10000 分包邮线，于是测试里只需换掉价格目录，运费照旧用 `Shipping.Standard`：
 
-```blood
+```rust
 test "swap only the catalog to hit the threshold" {
     provide { Catalog.Fixture, Shipping.Standard } {
         assert total(2) == 10000
@@ -166,7 +166,7 @@ test "swap only the catalog to hit the threshold" {
 
 ### 在普通运费上加收加急费
 
-```blood
+```rust
 priv layer Shipping.Express: Shipping needs { Shipping } {
     fn fee(subtotal: u64) -> u64 { Shipping.fee(subtotal) + 200 }
 }

@@ -29,7 +29,7 @@ blood run
 
 正常玩游戏时，答案每次都是随机抽的。不过在[第 1 章的源码](01-guess/main.blood)里，作者特意把判断大小的逻辑拆成了独立的 `hint` 函数，这样写测试时就能把答案固定成 `7` 来验证：
 
-```blood
+```rust
 test "guess seven" {
     assert hint(7, 7) == "猜对了"
 }

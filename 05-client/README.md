@@ -8,7 +8,7 @@
 
 进入本章目录直接运行 `blood run`，程序会调用 `fetch(1)` 并输出 `#1 Blood`。核心逻辑只有短短几行：
 
-```blood
+```rust
 priv fn fetch(id: u64) -> Book needs { http.Client } fails { http.ClientError } {
     let req = http.ClientRequest.get("http://127.0.0.1:18766/books/$id")
         .with_timeout(http.ClientTimeout { total_ms: 5000 })
@@ -28,7 +28,7 @@ priv fn fetch(id: u64) -> Book needs { http.Client } fails { http.ClientError } 
 
 写测试时，我们可以用 `http.ClientStubCtrl.on_get` 随时指定某条路径该返回什么状态码和正文。下面这个测试故意发回同一段 JSON，一次配 `200`，一次配 `404`：
 
-```blood
+```rust
 test "same book, different status" {
     let body = r#"{"id":1,"title":"Blood"}"#
     provide { http.Client.Stub(.empty()) } {
@@ -50,7 +50,7 @@ test "same book, different status" {
 
 看看代码是怎么切换的：
 
-```blood
+```rust
 provide { http.DnsLookup, http.ClientFetch(config) } { fetch(1)? }
 ```
 

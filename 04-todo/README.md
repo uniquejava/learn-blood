@@ -8,7 +8,7 @@
 
 用 `push` 可以把新任务追加到列表末尾，调用 `complete(mut tasks, 2)` 会给第二项打上对勾，而 `render` 则负责把整份清单排版成易读的文本：
 
-```blood
+```rust
 test "finish the second task" {
     let tasks: Vec<Task> = []
     tasks.push(Task { title: "买书", done: false })
@@ -27,7 +27,7 @@ test "finish the second task" {
 
 来看看给第二项打勾的 `complete` 是怎么实现的，它只改了对应任务的 `done` 字段：
 
-```blood
+```rust
 pub fn complete(mut tasks: Vec<Task>, number: u64) -> bool {
     if number == 0 || number > tasks.len() { return false }
     tasks[number - 1].done = true
@@ -49,7 +49,7 @@ blood run -- add "写一个测试"
 
 注意 `--` 后面的参数才会真正传给我们的程序。比如第二条命令里，`arg(0)` 拿到的是 `"add"`，`arg(1)` 拿到的是带空格的完整字符串 `"阅读 Blood 文档"`。每加一条，都会按顺序排在清单末尾。
 
-```blood
+```rust
 let command = std.sys.Env.arg(0) ?? "list"
 let value = (std.sys.Env.arg(1) ?? "").trim()
 ```
@@ -58,7 +58,7 @@ let value = (std.sys.Env.arg(1) ?? "").trim()
 
 ## 下次启动时读回清单
 
-```blood
+```rust
 let path = "tasks.json"
 let tasks: Vec<Task> = if std.sys.Fs.exists(path)? {
     std.json.decode<Vec<Task>>(std.sys.Fs.read_text(path)?)?

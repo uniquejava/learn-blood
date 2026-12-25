@@ -8,7 +8,7 @@
 
 游戏的核心是判断“猜大还是猜小”。在 `hint(6, 7)` 里，第一个数是玩家猜的数，第二个数是正确答案。测试时把答案固定成 `7`，一次就能把三种提示语都测一遍：
 
-```blood
+```rust
 test "guess one higher and one lower" {
     assert hint(6, 7) == "小了"
     assert hint(8, 7) == "大了"
@@ -18,7 +18,7 @@ test "guess one higher and one lower" {
 
 把上面这段 `test` 粘到 [main.blood](main.blood) 末尾，运行 `blood test`，每一条 `assert` 都会替你验证一种情况。下面就是游戏里实际用来做判断的 `hint` 函数：
 
-```blood
+```rust
 priv fn hint(guess: u64, secret: u64) -> str {
     if guess < 1 || guess > 16 { "请输入 1 到 16 的整数" }
     else if guess < secret { "小了" }
@@ -46,7 +46,7 @@ priv fn hint(guess: u64, secret: u64) -> str {
 
 负责从终端读入这一行并转成数字的函数长这样：
 
-```blood
+```rust
 priv fn read_guess() -> Option<u64> needs { std.sys.Stdio } fails { std.sys.IoError } {
     let line = std.bytes.Bytes.new()
     while std.sys.Stdio.read_in_max(mut line, 1)? > 0 {
@@ -64,7 +64,7 @@ priv fn read_guess() -> Option<u64> needs { std.sys.Stdio } fails { std.sys.IoEr
 
 ## 随机选一个答案
 
-```blood
+```rust
 let secret = std.sys.Random.bytes(1)?[0].to_u64() % 16 + 1
 ```
 

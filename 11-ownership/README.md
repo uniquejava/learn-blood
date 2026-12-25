@@ -10,7 +10,7 @@
 
 假如给学生改完名后，还想把旧名字打印出来确认一下，最稳妥的办法是用 `clone()` 提前留一份独立副本：
 
-```blood
+```rust
 test "keep the old name" {
     let student = Student { name: "小夏", grade: Grade { points: 90 } }
     let old = student.name.clone()
@@ -43,7 +43,7 @@ test "keep the old name" {
 
 ## 所有权
 
-```blood
+```rust
 @derive(Copy)
 priv struct Grade { points: u64 }
 priv struct Student { name: str, grade: Grade }
@@ -57,7 +57,7 @@ priv struct Student { name: str, grade: Grade }
 
 盯着下面这三行调用，关键全在实参前面带没带关键字：
 
-```blood
+```rust
 let old = index_scores(students)
 rename(mut students[0], "小林")
 let current = into_scores(move students)
@@ -75,7 +75,7 @@ let current = into_scores(move students)
 
 ### 独占写入
 
-```blood
+```rust
 priv fn rename(mut student: Student, new_name: str) {
     student.name = new_name.clone()
 }
@@ -93,7 +93,7 @@ priv fn rename(mut student: Student, new_name: str) {
 
 如果原名单后面再也用不上了，直接让新索引把名字接管过去最干脆：
 
-```blood
+```rust
 priv fn into_scores(move students: Vec<Student>) -> Map<str, Grade> {
     let scores: Map<str, Grade> = Map.new()
     for student in move students {
@@ -117,7 +117,7 @@ priv fn into_scores(move students: Vec<Student>) -> Map<str, Grade> {
 
 如果建完索引之后，名单还要拿去干别的事，那就用[第 2 章](../02-grades/)那套“借用列表、克隆键”的写法：
 
-```blood
+```rust
 priv fn index_scores(students: Vec<Student>) -> Map<str, Grade> {
     let scores: Map<str, Grade> = Map.new()
     for student in students {
@@ -144,7 +144,7 @@ blood show --docs std.Map.get_view std.Map.get_cloned
 
 不同于[第 2 章](../02-grades/)直接拿 `u64` 存分数，这一章特意用只包着一个 `u64` 的 `Grade` 结构体来演示，并挂上 `@derive(Copy)`。拥有 `Copy` 能力的类型赋值时会自动拷贝一份，改新变量不会牵连原变量：
 
-```blood
+```rust
 let original = Grade { points: 90 }
 let other = original
 other.points = 100
@@ -165,7 +165,7 @@ assert other.points == 100
 
 ## 返回姓名的只读视图
 
-```blood
+```rust
 priv fn name_of(student: Student) -> view str {
     student.name
 }
@@ -173,7 +173,7 @@ priv fn name_of(student: Student) -> view str {
 
 参数不加修饰默认就是借用，而返回值写成 `view str`，则是明确告诉调用方：你拿到的是一份依附于传入学生数据的只读视图。就算 `name_of` 已经返回了，只要调用方还在看这个 `view`，借用就还在持续——好在这里姓名属于调用者手里那位学生，编译器完全追得清它的来龙去脉。
 
-```blood
+```rust
 let name = name_of(students[0])
 std.sys.Stdio.write_out("改名前：$name\n")?
 rename(mut students[0], "小林")
@@ -194,7 +194,7 @@ rename(mut students[0], "小林")
 
 把值换成字符串，两者的差异会更刺眼。下面这段测试先保存旧名字，再把同一个键改写成新名字：
 
-```blood
+```rust
 let names: Map<u64, str> = Map.new()
 names.insert(1, "小夏")
 let saved = names.get_cloned(1).get()?

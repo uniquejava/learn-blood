@@ -8,7 +8,7 @@
 
 我们希望服务支持两条接口：`GET /books` 返回全部书目，`GET /books/2` 返回 Java，而查不存在的 `GET /books/99` 时返回 404。在 Blood 里，先把这份接口契约写成 `service Books`：
 
-```blood
+```rust
 @derive(http.Api)
 pub service Books {
     @http.get(path: "/books")
@@ -25,7 +25,7 @@ pub service Books {
 
 契约定好了，还得有人真正干活。我们先准备一个两本书的小书目：
 
-```blood
+```rust
 priv fn catalog() -> Vec<Book> {
     [Book { id: 1, title: "Blood" }, Book { id: 2, title: "Java" }]
 }
@@ -33,7 +33,7 @@ priv fn catalog() -> Vec<Book> {
 
 接着用 `layer Shelf: Books` 实现这两个方法：
 
-```blood
+```rust
 priv layer Shelf: Books {
     fn list() -> Vec<Book> { catalog() }
 
@@ -51,7 +51,7 @@ priv layer Shelf: Books {
 
 测试这段业务逻辑时，连 HTTP 都不用启动，直接用 `provide { Shelf }` 就能测书架本身：
 
-```blood
+```rust
 test "look up a book by id" {
     provide { Shelf } {
         assert Books.get(2)?.title == "Java"

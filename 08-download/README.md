@@ -18,7 +18,7 @@ cat book-2.json
 
 来看看并发请求是怎么发出去的：
 
-```blood
+```rust
 let requests: Vec<http.ClientRequest> = []
 for id in 1..=2 {
     let url = "http://127.0.0.1:18766/books/$id"
@@ -35,7 +35,7 @@ let results = http.Client.execute_all(requests.view_of(), 2)
 
 有意思的是，哪怕第二本书先下完，`results[0]` 对应的依然是第一本书。`execute_all` 会等整批请求都结束，再严格按请求时的顺序把结果交回来：
 
-```blood
+```rust
 let saved: u64 = 0
 for i in 0..results.len() {
     if results[i] is .Ok(response) {
@@ -54,7 +54,7 @@ for i in 0..results.len() {
 
 如果第一本返回 200、第二本返回 503，结果会怎样？在测试里用上 `MemFs`，不用碰真实磁盘就能验证到底写出了哪些文件：
 
-```blood
+```rust
 test "only the first download succeeds" {
     provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_get("/books/1", 200, "{}")

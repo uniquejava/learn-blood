@@ -10,7 +10,7 @@
 
 调用 `count` 时，它会把列表里的每个分数依次交给大括号里的判断逻辑；只要条件成立，计数就加 1：
 
-```blood
+```rust
 test "change the pass mark" {
     let scores: Vec<u64> = [55, 60, 85]
     let pass: u64 = 60
@@ -38,7 +38,7 @@ test "change the pass mark" {
 
 从最常见的一句筛选开始。`score` 是每轮收到的分数，`pass` 则是从外面捕获进来的及格线：
 
-```blood
+```rust
 let pass: u64 = 60
 let passed = scores.filter { score => score >= pass }
 ```
@@ -57,7 +57,7 @@ Rust 用两根竖线包住参数（无参就是 `||`），而 Blood 用大括号
 
 如果闭包里面要写好几行，最后那个表达式的值就是这次调用的返回值。下面一边统计检查次数，一边判断有没有及格：
 
-```blood
+```rust
 let calls: u64 = 0
 let found = scores.any { score =>
     calls += 1
@@ -71,7 +71,7 @@ let found = scores.any { score =>
 
 能把函数当参数收进来的函数，就是高阶函数。`filter`、`map`、`any`、`count` 都是现成的例子，我们自己也可以动手写一个迷你版：
 
-```blood
+```rust
 priv fn twice(score: u64, rule: u64 -> u64) -> u64 {
     rule(rule(score))
 }
@@ -118,14 +118,14 @@ Java 用 `IntUnaryOperator` 表示“接收 `int` 返回 `int`”。Rust 这里�
 
 只要函数的**最后一个参数**是闭包，就可以把它大大方方请到圆括号外头去，写起来跟控制流语句一样顺眼。下面两行完全等价：
 
-```blood
+```rust
 let a = twice(85, { score => score + 2 })
 let b = twice(85) { score => score + 2 }
 ```
 
 如果函数总共就这一个带参数的闭包实参，甚至连那对空圆括号 `()` 都能一并省掉：
 
-```blood
+```rust
 let a = scores.filter({ score => score >= 60 })
 let b = scores.filter { score => score >= 60 }
 ```
@@ -134,7 +134,7 @@ let b = scores.filter { score => score >= 60 }
 
 空值合并运算符 `??` 只会在左边是 `.None` 时才去算右边（详见[第 10 章](../10-option-result/)）。配合零参数闭包，我们自己也能写出一个“只有列表为空时才去算默认值”的函数：
 
-```blood
+```rust
 priv fn first_or(scores: Vec<u64>, fallback: () -> u64) -> u64 {
     scores.get_cloned(0) ?? fallback()
 }
@@ -152,14 +152,14 @@ let b = first_or(scores) { 0 }
 1. **条件语句里的括号**：在 `if`、`while`、`match`、`for` 的条件头部调用带尾随闭包的方法时，记得把闭包放回括号里面，或者用外括号把整个调用包起来——不然编译器看到大括号，会以为那是 `if` 的代码块！下面两种写法都在问“有没有人考到 90 分以上”：
 2. **别把闭包存进局部变量**：Blood 0.0.23 要求闭包字面量直接写进函数调用里，还不能像 Rust 或 Java 那样先写 `let add = { x => x + 2 }` 存进变量再传来传去。要是撞见 `unsupported closure` 报错，试着改成直接内联 `twice(85) { x => x + 2 }`；如果一段逻辑要多处复用，直接抽成普通具名函数最省心。
 
-```blood
+```rust
 if scores.any({ x => x >= 90 }) { assert scores.len() > 0 }
 if (scores.any { x => x >= 90 }) { assert scores.len() > 0 }
 ```
 
 ## 捕获外部变量
 
-```blood
+```rust
 let pass: u64 = 60
 let passed = scores.filter { score => score >= pass }
 ```
@@ -187,7 +187,7 @@ let passed = scores.filter { score => score >= pass }
 
 ### filter 保留元素，map 改变元素
 
-```blood
+```rust
 let passed = scores.filter { score => score >= pass }
 let labels = passed.map { score => "$score 分" }
 ```
@@ -196,7 +196,7 @@ let labels = passed.map { score => "$score 分" }
 
 注意看一个底层细节：Blood 0.0.23 的 `Vec.filter` 会把命中的元素克隆进一条新向量，原来的 `scores` 照样能用（所以如果元素是[第 11 章](../11-ownership/)那种带姓名的 `Student`，复制成本就得放在心上了）；`Vec.map` 同样会新开一条向量装转换结果。哪怕把两步链式连写成下面这一行，中间那条向量也照建不误：
 
-```blood
+```rust
 let labels = scores.filter { s => s >= pass }.map { s => "$s 分" }
 ```
 
@@ -220,7 +220,7 @@ let labels: Vec<String> = scores.iter().copied()
 
 ### any 找到一个就停，count 需要知道总数
 
-```blood
+```rust
 let excellent = scores.any { score => score >= 90 }
 let failed = scores.count { score => score < pass }
 ```
