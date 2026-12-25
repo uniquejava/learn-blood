@@ -1,22 +1,30 @@
-# 11 · 改名之后，谁还拥有原来的姓名？
+# 11 · 给学生改名
 
-[课程目录](../README.md) · [上一章](../10-option-result/) · [Blood 源码](main.blood) · [六个测试](ownership_tests.blood) · [Java](compare/Grades.java) · [Rust](compare/grades.rs) · [下一章](../12-closures/)
+[目录](../README.md#已有章节) · [运行示例](../README.md#运行书里的小例子) · [上一章](../10-option-result/) · [下一章](../12-closures/)
 
-读[第二章](../02-grades/main.blood)时，你可能注意到，往 Map 里放成绩要写 `student.name.clone()`，查成绩又用了 `get_cloned("小夏")`。一份成绩真的要复制两次吗？
+[只读借用和可变借用](#只读借用和可变借用) · [用 move 转移姓名](#用-move-转移姓名) · [六个编译错误](#六个编译错误) · [源码和练习](#源码和练习)
 
-**第一次复制的是姓名，作为键。第二次取出的是分数，作为值。** 如果还要保留原名单，建索引时复制姓名很合理。如果只想打印成绩，查询时也可以借用。下面用一次改名实验把这两个决定分开。
+这一章专门攻克 Blood 最核心、也最让 Java 开发者觉得新鲜的规则：**所有权与借用**。我们还是拿学生和成绩单做实验，通过给“小夏”改名成“小林”，一次性摸清只读借用、`mut`、`move`、`clone` 和 `view` 各自在管什么。
 
-## 先跑一次，再看代码
+## 留下原来的姓名
 
-进入 `11-ownership`，先想想把“小夏”改成“小林”之后，旧索引里会查到谁。
+假如给学生改完名后，还想把旧名字打印出来确认一下，最稳妥的办法是用 `clone()` 提前留一份独立副本：
 
-```sh
-blood run
-blood test
-./lab.sh 4
+```blood
+test "keep the old name" {
+    let student = Student { name: "小夏", grade: Grade { points: 90 } }
+    let old = student.name.clone()
+    rename(mut student, "小林")
+    assert old == "小夏"
+    assert name_of(student) == "小林"
+}
 ```
 
-本机已配置 `b` 时可以用 `b run` 和 `b test`。前两个命令运行示例与单元测试。第三个命令故意让编译器报错，再检查和运行修正版，看到 `live_view` 正是实验目标。全部只需要 Blood 0.0.23 及其构建环境。
+不妨试着把 `student.name.clone()` 换成只返回视图的 `name_of(student)`——只要最后还要去读 `old`，编译器就会把中间那次 `rename` 拦下来。因为 `name_of` 返回的视图还死死借用着原来的名字，在它彻底用完之前，谁也不能去改原字段。
+
+## 用姓名查成绩
+
+回想[第 2 章](../02-grades/)用姓名作键建成绩索引的场景。如果我们先把名单索引进旧表，再把“小夏”改名成“小林”，最后重新建一张新表，旧表里还能查到“小夏”吗？在本章目录跑一下 `blood run` 就能看到答案：
 
 ```text
 改名前：小夏
@@ -24,16 +32,16 @@ blood test
 新索引：小林 90
 ```
 
+之所以两边各查各的互不影响，是因为旧表建索引时专门复制了姓名，而新表是在改名之后建的，并且顺手直接接管了名单里的字符串。下面这张时间线可以帮你看清每一步的数据归属：
+
 | 时刻 | 原名单 `students` | 旧索引 `old` | 新索引 `current` |
 |---|---|---|---|
 | 创建学生 | 小夏，90 | 尚未建立 | 尚未建立 |
 | `index_scores(students)` | 小夏，90 | 小夏 → 90 | 尚未建立 |
 | `rename(mut students[0], "小林")` | 小林，90 | 小夏 → 90 | 尚未建立 |
-| `into_scores(move students)` | 原变量已移出 | 小夏 → 90 | 小林 → 90 |
+| `into_scores(move students)` | 原变量已移空 | 小夏 → 90 | 小林 → 90 |
 
-建议先看 [main.blood](main.blood) 最下面的 `main`，再回到文件开头读四个辅助函数。下面每节都能在这段程序里找到对应的一行。
-
-## 1. Ownership · 谁负责保管数据？
+## 所有权
 
 ```blood
 @derive(Copy)
@@ -41,15 +49,13 @@ priv struct Grade { points: u64 }
 priv struct Student { name: str, grade: Grade }
 ```
 
-创建 `Vec<Student>` 后，列表拥有学生，每个学生拥有自己的姓名和分数。对于这类普通值，编译器根据所有权安排资源释放。借用者无需释放数据，也不能仅靠保留借用让原数据一直存在。
+建好 `Vec<Student>` 之后，职责其实很分明：列表拥有每个学生，学生又拥有自己的姓名和分数。对于这类普通值，编译器完全根据所有权来安排什么时候释放资源——临时借去看看的人不用操心释放，也不可能靠攥着一个借用就强行把原数据留下来。
 
-把学生姓名放入 `Map<str, Grade>` 时，Map 要能独立保存键。假如列表明天被销毁，仍然要能查今天的成绩。我们可以给 Map 一份姓名副本，也可以把已有姓名交给它。这正是两条建索引路线的区别。
+`Map` 需要长期、独立地保管键，所以传进来的姓名必须归它所有：如果原名单之后还要继续用，我们就复制一份姓名给它；要是原名单正好功成身退了，干脆把姓名直接 `move` 给 `Map` 就行。
 
-**拥有某个值与能读到它是两回事。** 函数能查看学生的名字，不代表它可以把这个名字从学生身上取走。
+## 只读借用和可变借用
 
-## 2. Borrow · 函数在调用期间能做什么？
-
-看下面三个调用，重点是实参前面的关键字。
+盯着下面这三行调用，关键全在实参前面带没带关键字：
 
 ```blood
 let old = index_scores(students)
@@ -57,15 +63,15 @@ rename(mut students[0], "小林")
 let current = into_scores(move students)
 ```
 
-| Blood 声明 | 调用形式 | 被调用方的权限 | 调用结束后 |
+| 函数声明写法 | 调用时的写法 | 被调用方拿到的权限 | 调用返回后 |
 |---|---|---|---|
-| `students: Vec<Student>` | `index_scores(students)` | 只读借用 | 调用者保留原名单 |
-| `mut student: Student` | `rename(mut students[0], …)` | 独占借用这个学生，可修改 | 调用者看到修改后的学生 |
-| `move students: Vec<Student>` | `into_scores(move students)` | 接管列表，可以消费其中的学生 | 原绑定不能再读，除非重新赋值 |
+| `students: Vec<Student>` | `index_scores(students)` | 只读借用 | 原名单原封不动归调用者 |
+| `mut student: Student` | `rename(mut students[0], …)` | 独占的可变借用，允许修改 | 调用者看到改名后的学生 |
+| `move students: Vec<Student>` | `into_scores(move students)` | 彻底接管列表，可以拆走元素 | 原变量作废，不能再读（除非重新赋值） |
 
 ### 默认只读
 
-`index_scores` 的形参看上去写的是整个 `Vec<Student>`，实际上普通参数默认借用。没有因为传参就复制整班学生。Rust 对照片段用 `&[Student]` 传入只读切片，Java 传入一个 List 引用的副本。
+看 `index_scores(students: Vec<Student>)` 的签名，表面上好像传了整个 `Vec`，其实 Blood 的普通参数默认都是**只读借用**——并不会一传参就把全班数据拷贝一遍。它相当于 Rust 里的切片借用 `&[Student]`，或者 Java 里传一个只准读的列表引用。
 
 ### 独占写入
 
@@ -75,17 +81,17 @@ priv fn rename(mut student: Student, new_name: str) {
 }
 ```
 
-第一个参数允许修改原学生。第二个参数只是借来的名字。如果学生要把新名字保存到函数返回之后，必须给它一份能自己持有的值。这里选择 `clone()`。
+第一个参数带了 `mut`，说明允许改动传入的学生；第二个参数 `new_name` 没有修饰，只是借来一瞥。既然 `student` 要在函数返回之后继续留着这个新名字，就得自己留一份独立的所有权，所以这里写了 `new_name.clone()`。
 
-调用普通函数时要写 `rename(mut students[0], …)`。点号方法会为接收者自动处理可变借用，所以 `scores.insert(...)` 前面没有额外的 `mut`。Blood 的局部变量用 `let` 声明后可以修改，这与 Rust 的 `let mut` 写法不同。
+顺带留心一个语法小习惯：调用普通函数时必须显式写 `rename(mut students[0], …)`，这样读代码的人一眼就知道实参可能会被改；而在 `scores.insert(...)` 这种点号方法上，接收者的可变借用会由编译器自动补上，不用多写 `mut`。另外，Blood 的局部变量用 `let` 声明后本来就可以重新赋值，不需要像 Rust 那样写 `let mut`。
 
 ### 多个读者与一个写者
 
-对同一块数据，可以同时有多个只读借用。要做与这些借用冲突的写入时，先确保旧借用已使用完毕。这个规则针对被访问的数据，不能简单理解为整个函数里有一次借用，后面就都不能改了。第 4 个实验专门验证这一点。
+好几个人同时读同一个姓名完全没问题；可一旦有人要改名，就必须等旧名字最后一次被读取完毕才行。不妨在本章跑一下 `./lab.sh 4`，直观对比把打印旧名字那一行放在改名前和改名后，编译器会怎么反应。
 
-## 3. Move · 让 Map 接管原来的姓名
+## 用 move 转移姓名
 
-如果名单已经用完，就让索引接手。
+如果原名单后面再也用不上了，直接让新索引把名字接管过去最干脆：
 
 ```blood
 priv fn into_scores(move students: Vec<Student>) -> Map<str, Grade> {
@@ -97,19 +103,19 @@ priv fn into_scores(move students: Vec<Student>) -> Map<str, Grade> {
 }
 ```
 
-这段代码里有三次需要注意的所有权交接。
+短短几行里发生了三次所有权交接，可以逐个盯一下：
 
-1. `into_scores(move students)` 把整个列表交给函数。调用者不能再执行 `students.len()`。
-2. `for student in move students` 消费列表，每轮拿到一个归本轮所有的学生。普通的 `for student in students` 只会借用元素。
-3. `move student.name` 把姓名交给 Map。此时仍能读尚未移出的 `student.grade`，但不能再把原学生当作完整值使用。
+1. `into_scores(move students)` 把整个列表交给函数。这之后，调用方连 `students.len()` 都不能再调。
+2. `for student in move students` 会一边遍历一边把列表拆空消费掉，每轮拿到的 `student` 都完全归本轮循环所有（普通 `for student in students` 则只是借用元素）。
+3. `move student.name` 把姓名字段单独抽出来交给 `Map`。有意思的是，此时你依然能顺手去读还没被移走的 `student.grade`，但不能再把 `student` 当成完整结构体来用了。
 
-这里省下了逐个克隆姓名的工作。Map 本身仍要分配存储、计算哈希并插入键。`move` 保证的是所有权转移，不能据此断言机器执行时一个字节都不搬。
+这样做省掉了逐个克隆姓名的开销——当然，`Map` 本身分配桶位、算哈希和插入键值对的动作还是照常要做的，`move` 保证的是所有权层面的零复制交接，别把它理解成“机器执行时一个字节都不会搬”。
 
-在 Rust 中，将 `Vec<Student>` 按值传给 `into_scores(students)` 就会移动它。Blood 在这个调用点显式写出 `move`。Java 的普通方法签名无法强制调用者在传入 List 后放弃它。
+在 Rust 里，按值传递 `into_scores(students)` 会悄悄触发移动；Blood 则要求在调用点明明白白写出 `move`。至于 Java，普通方法签名根本拦不住调用方在传完 `List` 后继续使用它。
 
-## 4. Clone · 两个数据结构都需要自己的姓名
+## 用 clone 复制姓名
 
-如果建完索引还要改名，就走第二章熟悉的路线。
+如果建完索引之后，名单还要拿去干别的事，那就走第 2 章的老路子：
 
 ```blood
 priv fn index_scores(students: Vec<Student>) -> Map<str, Grade> {
@@ -121,22 +127,22 @@ priv fn index_scores(students: Vec<Student>) -> Map<str, Grade> {
 }
 ```
 
-这里读到的 `student.name` 来自借用。`Map.insert` 要保存键，不能接管只读借来的字符串。`student.name.clone()` 给 Map 一个独立的 `str`，名字改掉后旧键仍然有效。
+这里读到的 `student.name` 来自只读借用，而 `Map.insert` 要把键存进表里，不能收一个借来的字符串，所以必须调用 `student.name.clone()` 拷贝一份独立的 `str` 交过去。也正因为这样，后面把学生改名成“小林”时，旧索引里的 `"小夏"` 才依然安然无恙。
 
-可以在本章目录里直接查方法签名。
+想看标准库方法到底要什么权限，直接在本章目录查签名最直观：
 
 ```sh
 blood show --sig std.Map.insert
 blood show --docs std.Map.get_view std.Map.get_cloned
 ```
 
-重点看 `insert` 的 `mut m`、`move k` 和 `move v`。分别表示修改 Map、接收键、接收值。实验 3 会让你看到去掉 `clone()` 时编译器指出的是哪一个参数。
+重点盯住 `insert` 签名里的 `mut m`、`move k` 和 `move v`：分别对应修改 Map、接管键、接管值。后面的实验 3 会让你亲眼看看，如果把这里的 `.clone()` 删掉，编译器会精准点名哪一个参数不合规矩。
 
-**什么时候值得复制？** 如果新值要比借用活得久，或者复制后需要独立修改，复制有清楚的用途。若只是读长度或打印内容，可以先尝试借用。不要把本例中 `str.clone()` 的行为推到所有类型上，含有视图的结构体即使克隆，也可能仍然借用同一份底层数据。
+**什么时候值得复制？** 只要新值需要活得比原借用更久，或者复制之后打算各自独立修改，用 `clone()` 就理所当然；如果只是看一眼长度或打印一下，先用借用往往更省事。另外别想当然以为所有类型的 `clone()` 都完全独立——如果某个结构体里本来就装着借用视图，哪怕把它克隆一份，里面指着的可能还是同一份底层数据。
 
-## 5. Copy · 为什么分数不用显式 clone？
+## 复制分数
 
-第二章的 `score` 是 `u64`。本章用只有一个 `u64` 字段的 `Grade` 包住它，显式派生 `Copy`。修改副本不会改变原分数。
+第 2 章里分数直接用 `u64`，这一章故意用只包着一个 `u64` 的 `Grade` 结构体代替，并挂上 `@derive(Copy)`。拥有 `Copy` 能力的类型赋值时会自动拷贝一份，改新变量不会牵连原变量：
 
 ```blood
 let original = Grade { points: 90 }
@@ -146,18 +152,18 @@ assert original.points == 90
 assert other.points == 100
 ```
 
-`Copy` 是类型具备的能力，`clone()` 是在某处主动请求一份副本。即使 `Grade` 支持直接复制，`Student` 也不能直接派生 `Copy`，因为它还持有 `str`。即便刚好只存了两个汉字，类型规则也不会随字符串长度改变。
+分清一对概念：`Copy` 是类型自带的“按位随手可复制”能力，而 `.clone()` 是你在某个地方主动开口要一份副本。哪怕 `Grade` 可以 `Copy`，`Student` 也无法直接派生 `Copy`，因为它肚子里装着 `str`——而且类型规则是一视同仁的，不会因为你只存了两个汉字就网开一面。
 
-| 需求 | 本章写法 | 原值能否继续用 |
+| 我想做什么 | 这一章的写法 | 原来的值还能接着用吗 |
 |---|---|---|
-| 只读姓名 | `name_of(student)` | 可以读，视图使用完之前要避免冲突写入 |
-| 保留两份姓名 | `student.name.clone()` | 可以，两个字符串可独立使用 |
-| 把姓名交出去 | `move student.name` | 不能再读移出的字段 |
-| 复制分数 | `let other = original`，类型为 `Grade` | 可以，修改副本不会影响原值 |
+| 只看一眼姓名 | `name_of(student)` | 可以读，但视图用完之前不能冲突修改 |
+| 保留各自独立的两份姓名 | `student.name.clone()` | 可以，两边互不干扰 |
+| 把姓名直接让给别人 | `move student.name` | 移出去的字段不能再读 |
+| 复制一个分数 | `let other = original`（类型为 `Grade`） | 可以，改副本不影响原分数 |
 
-Rust 中的 `Grade` 写成 `#[derive(Clone, Copy)]`。Blood 0.0.23 对本例这种字段都可克隆的普通结构体已经提供了克隆能力，不要照搬 Rust 写成 `@derive(Clone)`。实验 6 的修正版可以直接调用 `first.clone()`。
+顺带一提，Rust 写这类简单值类型通常会写 `#[derive(Clone, Copy)]`。而在 Blood 0.0.23 中，只要结构体的字段全都能克隆，普通结构体天然就已经能调 `.clone()` 了，可别照搬 Rust 去写 `@derive(Clone)`（看看实验 6 的修正版，里面直接就能调 `first.clone()`）。
 
-## 6. View · 借用返回以后还能用多久？
+## 返回姓名的只读视图
 
 ```blood
 priv fn name_of(student: Student) -> view str {
@@ -165,7 +171,7 @@ priv fn name_of(student: Student) -> view str {
 }
 ```
 
-`Borrow` 描述借用这个动作，`view str` 说明调用者拿到的是依赖原数据的只读视图。函数返回了，借用仍可能持续。这里姓名属于调用者提供的学生，编译器可以追踪它的来源。
+参数不加修饰默认就是借用，而返回值写成 `view str`，则是明确告诉调用方：你拿到的是一份依附于传入学生数据的只读视图。就算 `name_of` 已经返回了，只要调用方还在看这个 `view`，借用就还在持续——好在这里姓名属于调用者手里那位学生，编译器完全追得清它的来龙去脉。
 
 ```blood
 let name = name_of(students[0])
@@ -173,20 +179,20 @@ std.sys.Stdio.write_out("改名前：$name\n")?
 rename(mut students[0], "小林")
 ```
 
-最后一次使用 `name` 是打印，所以之后可以改名。试着把打印挪到改名之后，旧视图就必须跨过写入。需要同时保留改名前后的名字时，可以先取得一个独立字符串。想把视图变成拥有的值，可以用 `to_owned()`；对本例的字符串也可以像实验 5 一样调用 `clone()`。
+最后一次用到 `name` 是打印那一行，所以打印完紧接着就可以放心改名。如果你试着把打印那句挪到 `rename` 后面去，旧视图就得横跨一次写入操作，编译器立刻会阻止你。要是确实需要同时留着新旧两个名字，像前面那样拿一个独立字符串就行——把视图转成拥有所有权的值可以用 `to_owned()`，对本例的字符串也可以像实验 5 一样直接 `.clone()`。
 
-Blood 会追踪视图的来源和最后一次使用，常见的借用返回不必写 Rust 风格的 `'a`。Rust 版的 `fn name_of(student: &Student) -> &str` 在这里只有一个输入引用，也能省略生命周期标注。两种写法都不能把局部列表内部的借用带出函数。
+因为 Blood 会自动追踪视图的来源和最后一次使用位置，这种单输入借用的函数连 Rust 风格的生命周期 `'a` 都不用写（其实 Rust 版的 `fn name_of(student: &Student) -> &str` 在只有一个输入引用时也同样可以省略）。当然，不管哪门语言，都绝对不允许把函数里面局部列表的视图带出函数之外。
 
 ### 回到 get_view 和 get_cloned
 
-| 查询 | Blood 返回类型 | Rust 对应写法 |
+| 查询方式 | Blood 返回类型 | Rust 中对应的写法 |
 |---|---|---|
 | `scores.get_view(key)` | `Option<view Grade>` | `scores.get(key)` |
 | `scores.get_cloned(key)` | `Option<Grade>` | `scores.get(key).cloned()` |
 
-两者都要处理查不到键的情况。主程序中的 `.get()?` 从 Option 取出内部值，缺失时传播 `std.NotFound`。这一步可以结合[第 10 章](../10-option-result/)理解。
+两种写法都要先处理“万一没查到键”的情况——主程序里跟在后面的 `.get()?` 就是从 `Option` 里拆出值，没找到则传播 `std.NotFound`（这和[第 10 章](../10-option-result/)是一脉相承的）。
 
-用字符串作值更容易看出差别。下面的测试先保存名字，再覆盖 Map 里的值。
+把值换成字符串，两者的差异会更刺眼。下面这段测试先保存旧名字，再把同一个键改写成新名字：
 
 ```blood
 let names: Map<u64, str> = Map.new()
@@ -197,11 +203,11 @@ assert saved == "小夏"
 assert names.get_view(1).get()? == "小林"
 ```
 
-`saved` 是独立值。若第一次查询改成 `get_view`，最后仍要读它，写入时就会遇到借用冲突。只需要在修改前读一次时，可以把读取放到修改前，避免复制。
+这里的 `saved` 是克隆出来的独立值，所以后续改 `names` 完全不影响它。要是你把第一处查询改成 `get_view`，最后还要去 `assert saved == "小夏"`，中间往 `names` 里写入就会直接撞上借用冲突。记住一个简单原则：只在修改前读一次的，把读取放到修改之前就能省下克隆；需要跨过修改继续留着的，老老实实拿独立副本。
 
-## 7. 把三种语言放在一起跑
+## Java 和 Rust 对照
 
-[Java 17 源码](compare/Grades.java) 和 [Rust 源码](compare/grades.rs) 实现了同一个改名实验。装有 JDK 17+ 和支持 2021 edition 的 Rust 编译器时，在本章运行下面的脚本。它会编译三版程序并逐行比较输出，生成的 Java、Rust 文件位于临时目录。
+[Java 17 源码](compare/Grades.java) 和 [Rust 源码](compare/grades.rs) 也实现了完全一样的改名实验。只要你电脑上装了 JDK 17+ 和支持 2021 edition 的 Rust 工具链，在本章目录运行下面这个脚本，它就会把三版程序一起编译跑通并逐行比对输出（生成的临时文件放在系统临时目录里，不会弄脏仓库）：
 
 ```sh
 ./compare/run.sh
@@ -215,9 +221,9 @@ var alias = students.get(0);
 rename(alias, "小林");
 ```
 
-Java 按值传参，这里复制的是引用值。`alias` 和列表里的元素指向同一个 Student。改名让学生的 `name` 字段指向另一个 String。旧 Map 仍持有原 String 的引用，而 String 本身不可变。Java 版的 Grade 也是只含一个基本类型字段的不可变 record。
+Java 传参传递的是引用的值，所以 `alias` 和列表第 0 项指向的是同一个 `Student` 对象。改名动作其实是让该学生的 `name` 字段改指向另一个新的 `String` 对象；而旧 `Map` 里抓着的依然是原来的 `String` 引用，加上 `String` 本身不可变，旧索引自然也就保住了。Java 版的 `Grade` 也一样是个只有基本类型字段的不可变 `record`。
 
-如果 Grade 改成带可变字段的普通类，两个 Map 中保存同一对象的引用，再修改它的分数，两个 Map 都可能看到新分数。可以由此分清“复制引用”和“复制一份独立的成绩”。Java 的 `final` 约束变量重新赋值，不能替代独占借用检查。
+可一旦把 `Grade` 换成带可变字段的普通类，两个 `Map` 里存着同一个对象引用，哪边一改分数，另一边立刻跟着变——想清楚这一点，就能瞬间分清“复制引用”和“复制一份独立成绩”的区别了。Java 的 `final` 只能管住变量本身不再重新赋值，管不住可变对象内部的修改，也替代不了独占借用检查。
 
 ### Rust 同样区分借用和移动
 
@@ -229,20 +235,20 @@ rename(&mut students[0], "小林");
 let current = into_scores(students);
 ```
 
-| 问题 | Java | Rust | Blood |
+| 要表达的意思 | Java | Rust | Blood |
 |---|---|---|---|
-| 只读访问学生 | 传对象引用值，靠 API 约束修改 | `&Student` | 普通参数 `student: Student` |
-| 修改原学生 | 持有可变对象的引用 | `&mut Student` | `mut student: Student` |
-| 方法接管整个列表 | 普通类型签名不限制调用者后续使用 | 按值传入 `Vec<Student>` | `move students: Vec<Student>` |
-| 拥有的字符串 | 持有不可变 String 引用 | `String` | `str` |
-| 借用字符串 | 普通引用可使对象保持可达 | `&str` | `view str` |
-| 复制分数 | 基本类型按值复制，record 变量复制引用 | `#[derive(Clone, Copy)]` | `@derive(Copy)` |
+| 只读访问学生 | 传对象引用值，靠 API 约定不乱改 | `&Student` | 普通参数 `student: Student` |
+| 修改原学生 | 传可变对象引用 | `&mut Student` | `mut student: Student` |
+| 方法接管整个列表 | 普通签名拦不住调用方继续用 | 按值传 `Vec<Student>` | `move students: Vec<Student>` |
+| 拥有所有权的字符串 | 持有不可变 `String` 引用 | `String` | `str` |
+| 借用的字符串 | 普通引用（对象只要可达就不会回收） | `&str` | `view str` |
+| 复制分数 | 基本类型按值复制，`record` 复制引用 | `#[derive(Clone, Copy)]` | `@derive(Copy)` |
 
-特别留意 `str` 这个名字。Rust 的 `&str` 对应此处的 `view str`。在 Blood 的局部变量和字段中，拥有字符串的 `str` 更接近 Rust 的 `String`。当它出现在普通形参里时，还要结合参数的借用方式来读。
+特别留意 `str` 这个名字撞车坑！Rust 里的 `&str` 对应的其实是 Blood 里的 `view str`；而在 Blood 的局部变量和结构体字段里，拥有完整所有权的 `str` 反倒更接近 Rust 的 `String`。至于它出现在普通函数形参里时，记得再结合“默认借用”的规则来看。
 
-## 8. 六个故意编译失败的实验
+## 六个编译错误
 
-先打开错误版，预测编译器会标出哪一行，再运行相应命令。举例来说，第 4 题里创建视图和最后读视图都没问题，编译器标出的是夹在中间的 `push`。
+学所有权光看不练容易一知半解，最好的老师就是编译器报错。挑一题先看错误版源码，心里猜猜编译器会在哪一行亮红灯，再运行 `./lab.sh` 印证一下。比如第 4 题，建视图和最后读视图明明都无辜，编译器真正点名的是夹在中间的那次 `push`：
 
 ```sh
 cat labs/04-view.bad
@@ -250,18 +256,18 @@ cat labs/04-view.bad
 diff -u labs/04-view.bad labs/04-view.fixed
 ```
 
-`diff` 找到差异会返回 1，这是正常行为。运行 `./lab.sh` 可以一次做完六题。[实验脚本](lab.sh) 在临时包内把错误版复制成 `main.blood`，确认 `blood check` 的诊断名称符合预期，再用修正版替换它，重新检查并实际运行。原题不会被改写，临时包退出后删除。若错误版意外通过、报了另一种错或修正版失败，脚本会返回非零状态。
+（`diff` 发现两份文件不一样时会返回退出码 1，属于正常现象。）直接运行 `./lab.sh` 可以把六道题一口气过一遍。[实验脚本](lab.sh)会在临时包里先把错误版拷成 `main.blood`，核对 `blood check` 的诊断名是不是符合预期，接着换成修正版重新检查并跑通，全程不会改动原文件，跑完还会自动清理临时包；如果错误版意外编过了、报了别的错或者修正版挂了，脚本会返回非零状态提醒你。
 
-| 运行 | 错误版 | 编译器诊断 | 修复要点 |
+| 运行命令 | 故意写错的代码 | 编译器诊断 | 怎么修好它 |
 |---|---|---|---|
-| `./lab.sh 1` | [修改只读参数](labs/01-read.bad) | `cannot_mutate_immutable_borrow` | [声明和调用都写 mut](labs/01-read.fixed) |
-| `./lab.sh 2` | [移动后再读](labs/02-move.bad) | `use_after_move` | [要保留原值时传入副本](labs/02-move.fixed) |
-| `./lab.sh 3` | [把借来的键存入 Map](labs/03-key.bad) | `convention_mismatch` | [克隆键供 Map 保存](labs/03-key.fixed) |
-| `./lab.sh 4` | [旧视图跨过写入](labs/04-view.bad) | `live_view` | [在 push 前完成读取](labs/04-view.fixed) |
-| `./lab.sh 5` | [返回局部列表的视图](labs/05-escape.bad) | `view_escapes` | [返回拥有的字符串](labs/05-escape.fixed) |
-| `./lab.sh 6` | [给含 str 的类型派生 Copy](labs/06-copy.bad) | `invalid_copy` | [按需显式克隆](labs/06-copy.fixed) |
+| `./lab.sh 1` | [修改只读参数](labs/01-read.bad) | `cannot_mutate_immutable_borrow` | [声明和调用都加上 `mut`](labs/01-read.fixed) |
+| `./lab.sh 2` | [移动之后还想读](labs/02-move.bad) | `use_after_move` | [还要保留原值就传副本](labs/02-move.fixed) |
+| `./lab.sh 3` | [把借来的键直接塞进 Map](labs/03-key.bad) | `convention_mismatch` | [克隆一份键给 Map 保管](labs/03-key.fixed) |
+| `./lab.sh 4` | [旧视图横跨一次写入](labs/04-view.bad) | `live_view` | [赶在 `push` 之前完成读取](labs/04-view.fixed) |
+| `./lab.sh 5` | [把局部列表的视图带出函数](labs/05-escape.bad) | `view_escapes` | [改回拥有所有权的字符串](labs/05-escape.fixed) |
+| `./lab.sh 6` | [给带 `str` 的类型派生 `Copy`](labs/06-copy.bad) | `invalid_copy` | [需要副本时显式 `.clone()`](labs/06-copy.fixed) |
 
-想亲手改错时，把一道题放进自己的练习包。下面的命令在本章目录执行，新建的练习包位于系统临时目录，方便你编辑和反复检查。这里保留 `lesson11` 命名空间与匹配的入口。
+如果想亲手改代码玩一玩，可以照下面这样把其中一题拷贝到临时练习包里（用相同的 `package.blood` 保留 `lesson11` 命名空间和入口），随改随测：
 
 ```sh
 practice=$(mktemp -d)
@@ -274,10 +280,12 @@ blood check
 blood run
 ```
 
-## 9. 课后练习
+## 源码和练习
 
-1. **只读查询**。把主程序中的 `current.get_cloned` 改为 `current.get_view`。输出应完全相同。再试着在读取 `after.points` 之前向 `current` 插入新记录，应得到 `live_view`。把插入操作挪到打印之后，再检查一次。
-2. **接管新名字**。另写一个 `rename_owned(mut student: Student, move new_name: str)`。把姓名移入字段。用一个本地字符串调用它，确认新名字正确；再在调用后读取旧变量，预测诊断并用 `blood check` 验证。
-3. **为毕业班建立索引**。创建两名学生，分别给 `index_scores` 和 `into_scores` 建索引。断言两份索引都能读到相同分数。把两次调用调换顺序，解释为什么先消费名单会导致后一次调用失败。
+[Blood 源码](main.blood) · [六个测试](ownership_tests.blood) · [Java](compare/Grades.java) · [Rust](compare/grades.rs)
 
-最后试着回答第二章的问题。**原名单还要不要用？查询结果要不要在 Map 修改后继续独立存在？** 前一个问题决定建索引时该借用再克隆还是直接移动，后一个问题决定读值时选视图还是副本。
+1. **改用只读视图查新表**：把主程序里的 `current.get_cloned` 换成 `current.get_view`，此时终端输出应该分毫不差。接着故意在读取 `after.points` 之前往 `current` 里插一条新记录，看看编译器是不是如约报出 `live_view`；再把插入挪到打印之后重新检查一遍。
+2. **接管新名字**：另写一个 `rename_owned(mut student: Student, move new_name: str)`，直接把传入的新姓名移进字段里。用一个局部字符串调用它并验证改名成功，然后再试着在调用后读取那个旧变量——先猜一下会触发什么诊断，再用 `blood check` 验证。
+3. **给毕业班建两份索引**：造两个学生，依次用 `index_scores` 和 `into_scores` 建索引，断言两边都能查到同样的分数。接着把两次调用颠倒顺序试试，用自己的话解释为什么先消费掉名单会导致后面那次编不过。
+
+最后再回想一下第 2 章留下的两个核心问题：**原名单之后还要不要继续用？查出来的结果要不要在 Map 改动之后继续独立活着？** 前一个问题决定了建索引时是该借用再克隆还是直接移动，后一个问题则决定了查表时该拿 `view` 还是 `cloned`。
