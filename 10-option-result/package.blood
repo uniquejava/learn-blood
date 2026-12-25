@@ -1,0 +1,5 @@
+Package {
+    name: "lesson10"
+    entry: "lesson10.main"
+    toolchain: "0.0.22"
+}

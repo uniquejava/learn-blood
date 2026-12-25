@@ -1,6 +1,6 @@
 # 09 · 从 Spring 构造器注入到 Blood 的服务装配
 
-[课程目录](../README.md) · [上一章](../08-download/) · [完整示例](main.blood) · [五个测试](checkout_tests.blood)
+[课程目录](../README.md) · [上一章](../08-download/) · [完整示例](main.blood) · [五个测试](checkout_tests.blood) · [下一章](../10-option-result/)
 
 同一本书，普通订单要收运费，活动订单包邮。要让同一个结算函数支持两种运费规则，你会把选择写在哪里？这章先用 Spring 写一遍，再把同一个决策移到 Blood 的入口。
 

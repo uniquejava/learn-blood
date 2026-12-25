@@ -1,0 +1,51 @@
+namespace lesson10
+
+@derive(Copy, Eq)
+priv enum PortError { Invalid, OutOfRange }
+
+// 只去掉首尾空白。显式传入的空字符串仍然是一个值。
+priv fn normalize(move raw: Option<str>) -> Option<str> {
+    let text = raw?
+    .Some(text.trim())
+}
+
+// 数字格式错误和数值太大是两类不同的失败。
+priv fn parse_port(text: str) -> u64 fails { PortError } {
+    let n = std.num.parse_u64(text) catch {
+        std.Malformed { .. } => fail .Invalid,
+        std.Overflow { .. } => fail .OutOfRange,
+    }
+    if n == 0 || n > 65535 { fail .OutOfRange }
+    n
+}
+
+// 只有缺少参数时才选默认端口。
+priv fn configured_port(move raw: Option<str>) -> u64 fails { PortError } {
+    let text = normalize(move raw) ?? "8080"
+    parse_port(text)?
+}
+
+// 把可能失败的调用变成一个可以传递的值。
+priv fn endpoint(move raw: Option<str>) -> Result<str, PortError> {
+    let result: Result<u64, PortError> = try configured_port(move raw)
+    let port = result?
+    .Ok("http://localhost:$port")
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let result = endpoint(std.sys.Env.arg(0))
+    match result {
+        .Ok(url) => {
+            std.sys.Stdio.write_out("$url\n")?
+            0
+        },
+        .Err(.Invalid) => {
+            std.sys.Stdio.eprintln("端口格式错误")
+            1
+        },
+        .Err(.OutOfRange) => {
+            std.sys.Stdio.eprintln("端口应在 1 到 65535 之间")
+            1
+        },
+    }
+}

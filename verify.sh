@@ -2,7 +2,7 @@
 # 切换到脚本所在目录，避免误用外部项目的 package.blood。
 set -eu
 cd "$(dirname "$0")"
-for lesson in 0[1-9]-*; do
+for lesson in [0-9][0-9]-*; do
     printf '\n== %s ==\n' "$lesson"
     (
         cd "$lesson"
