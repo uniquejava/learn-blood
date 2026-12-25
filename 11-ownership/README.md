@@ -16,7 +16,7 @@ blood test
 ./lab.sh 4
 ```
 
-本机已配置 `b` 时可以用 `b run` 和 `b test`。前两个命令运行示例与单元测试。第三个命令故意让编译器报错，再检查和运行修正版，看到 `live_view` 正是实验目标。全部只需要 Blood 0.0.22 及其构建环境。
+本机已配置 `b` 时可以用 `b run` 和 `b test`。前两个命令运行示例与单元测试。第三个命令故意让编译器报错，再检查和运行修正版，看到 `live_view` 正是实验目标。全部只需要 Blood 0.0.23 及其构建环境。
 
 ```text
 改名前：小夏
@@ -155,7 +155,7 @@ assert other.points == 100
 | 把姓名交出去 | `move student.name` | 不能再读移出的字段 |
 | 复制分数 | `let other = original`，类型为 `Grade` | 可以，修改副本不会影响原值 |
 
-Rust 中的 `Grade` 写成 `#[derive(Clone, Copy)]`。Blood 0.0.22 对本例这种字段都可克隆的普通结构体已经提供了克隆能力，不要照搬 Rust 写成 `@derive(Clone)`。实验 6 的修正版可以直接调用 `first.clone()`。
+Rust 中的 `Grade` 写成 `#[derive(Clone, Copy)]`。Blood 0.0.23 对本例这种字段都可克隆的普通结构体已经提供了克隆能力，不要照搬 Rust 写成 `@derive(Clone)`。实验 6 的修正版可以直接调用 `first.clone()`。
 
 ## 6. View · 借用返回以后还能用多久？
 

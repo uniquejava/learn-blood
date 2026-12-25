@@ -119,7 +119,7 @@ pub layer Shipping.Free: Shipping {
 
 打开源码还能看到 `Catalog.Store`，它给出固定单价 4000。测试文件里另有 `Catalog.Fixture`，单价为 5000。这样买两本恰好落在免运费边界，测试不必修改商店里的价格。
 
-这些带点的实现名采用 `服务名.实现名` 的命名惯例。本章将跨文件使用的实现声明为 `pub`。在 0.0.22 中把 `Shipping.Standard` 改成 `priv layer`，测试文件直接提供它时会遇到 `privacy_violation`。
+这些带点的实现名采用 `服务名.实现名` 的命名惯例。本章将跨文件使用的实现声明为 `pub`。在 0.0.23 中把 `Shipping.Standard` 改成 `priv layer`，测试文件直接提供它时会遇到 `privacy_violation`。
 
 ## 4. needs 为什么要沿调用链写？
 
@@ -244,7 +244,7 @@ priv layer Shipping.Express: Shipping needs { Shipping } {
 | 删除 `receipt` 的 `needs { CheckoutNeeds }` | `receipt` 里调用 `total(quantity)` 的位置 | 把下游要求写回函数签名 |
 | 把 `main` 第一处 `provide { Store }` 改成 `provide { Catalog.Store }` | `main` 里调用 `receipt(2)` 的位置 | 补上 `Shipping.Standard` 或恢复 `Store` |
 
-这两种情况在 0.0.22 都会得到 `service_wiring`。先看编译器指出的调用者。如果是普通函数，检查需求是否完整；如果是装配入口，检查有没有选中对应实现。一次诊断可能只指出缺少的一个服务。
+这两种情况在 0.0.23 都会得到 `service_wiring`。先看编译器指出的调用者。如果是普通函数，检查需求是否完整；如果是装配入口，检查有没有选中对应实现。一次诊断可能只指出缺少的一个服务。
 
 ## 9. 回到 Spring，哪些概念可以类比？
 

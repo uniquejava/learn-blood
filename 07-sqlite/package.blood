@@ -1,6 +1,6 @@
 Package {
     name: "lesson07"
     entry: "lesson07.main"
-    toolchain: "0.0.22"
+    toolchain: "0.0.23"
     deps: [Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
 }

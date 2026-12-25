@@ -29,15 +29,15 @@ priv layer Shelf: Books {
 }
 
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, Shelf, Books.App } {
+    provide { std.sys.Host, Shelf, Books.Http.App } {
         std.sys.Stdio.eprintln("http://127.0.0.1:18766/books")
         http.serve(18766)?
     }
 }
 
 test "read the catalog via loopback" {
-    provide { Shelf, Books.App, http.Call.Loopback } {
-        let api = Books.Client { base: "http://local" }
+    provide { Shelf, Books.Http.App, http.Call.Loopback } {
+        let api = Books.Http.Client { base: "http://local" }
         assert api.list()?.len() == 2
         assert api.get(1)?.title == "Blood"
         assert (try api.get(99)).is_err()

@@ -35,4 +35,4 @@ Book get(@PathVariable long id) {
 ## 课后练习
 
 1. 在 `catalog()` 增加第 3 本书，更新列表长度断言。`GET /books/3` 和列表中的标题必须一致。
-2. 新增 `GET /count` 返回书本数量。在 `Books.Client` 的回环测试里比较计数与列表长度，再用 curl 检查。计数应随书目变化。
+2. 新增 `GET /count` 返回书本数量。在 `Books.Http.Client` 的回环测试里比较计数与列表长度，再用 curl 检查。计数应随书目变化。
