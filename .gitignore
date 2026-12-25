@@ -1,6 +1,10 @@
 .DS_Store
 .blood/
 /[0-9][0-9]-*/lesson[0-9][0-9]
+/[0-9][0-9]-*/*/lesson[0-9][0-9]
 /03-config/config.out.json
+/03-config/*/config.out.json
 /04-todo/tasks.json
+/04-todo/*/tasks.json
 /08-download/book-*.json
+/08-download/*/book-*.json

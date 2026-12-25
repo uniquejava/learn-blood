@@ -1,0 +1,58 @@
+namespace lesson04
+
+@tag("step1")
+test "complete validates one-based task numbers" {
+    let tasks: Vec<Task> = [Task { title: "学 Blood", done: false }]
+    assert !complete(mut tasks, 0)
+    assert !complete(mut tasks, 2)
+    assert !tasks[0].done
+    assert complete(mut tasks, 1)
+    assert tasks[0].done
+}
+
+@tag("step2")
+test "empty list explains itself" {
+    assert render([]) == "还没有任务\n"
+}
+
+@tag("step2")
+test "render formats pending and completed tasks" {
+    let tasks: Vec<Task> = [
+        Task { title: "买书", done: false },
+        Task { title: "还书", done: false }
+    ]
+    assert render(tasks) == "1. [ ] 买书\n2. [ ] 还书\n"
+    assert complete(mut tasks, 2)
+    assert render(tasks) == "1. [ ] 买书\n2. [x] 还书\n"
+}
+
+@tag("step4")
+test "invalid task number fails without writing the list" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.push_arg("done")
+        std.sys.Env.Test.push_arg("0")
+        assert main()? == 1
+        assert !std.sys.Fs.exists("tasks.json")?
+    }
+}
+
+@tag("step4")
+test "add and done persist tasks across runs" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+            std.sys.Env.Test.push_arg("add")
+            std.sys.Env.Test.push_arg("买书")
+            assert main()? == 0
+        }
+        provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+            std.sys.Env.Test.push_arg("done")
+            std.sys.Env.Test.push_arg("1")
+            assert main()? == 0
+        }
+        assert std.sys.Fs.exists("tasks.json")?
+        let tasks = std.json.decode<Vec<Task>>(std.sys.Fs.read_text("tasks.json")?)?
+        assert tasks.len() == 1
+        assert tasks[0].title == "买书"
+        assert tasks[0].done
+    }
+}

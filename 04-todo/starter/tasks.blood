@@ -1,0 +1,15 @@
+namespace lesson04
+
+@derive(std.Json)
+pub struct Task { title: str, done: bool }
+
+pub fn complete(mut tasks: Vec<Task>, number: u64) -> bool {
+    // TODO(Step 1): 任务编号从 1 开始。编号为 0 或超过任务总数时返回 false，保持列表不变。
+    // 否则把对应任务的 done 改为 true，返回 true。
+}
+
+pub fn render(tasks: Vec<Task>) -> str {
+    // TODO(Step 2): 空列表返回“还没有任务”并换行。每个任务占一行，编号从 1 开始。
+    // 用 [ ] 表示待办，用 [x] 表示已完成，例如“1. [ ] 买书”。最后一行也要换行。
+    ""
+}

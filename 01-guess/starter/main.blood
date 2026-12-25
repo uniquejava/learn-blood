@@ -1,0 +1,52 @@
+namespace lesson01
+
+priv fn hint(guess: u64, secret: u64) -> str {
+    // TODO(Step 1): 先检查 guess 是否在 1 到 16 之间，越界时返回“请输入 1 到 16 的整数”。
+    // 再和 secret 比较，返回“小了”、“大了”或“猜对了”。
+    ""
+}
+
+priv fn read_guess() -> Option<u64> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    // TODO(Step 2): 用 read_in_max 每次读一个字节，读到换行或输入结束为止。
+    // 只有在输入结束且没读到任何字节时才返回 .None。最后一行可能没有换行符。
+    // 去掉首尾空白，将数字包装为 .Some，空行或解析失败时返回 .Some(0)。
+    .None
+}
+
+// TODO(Step 3): 随机选一个 1 到 16 的整数作为答案。循环提示用户输入，
+// 调用 read_guess 和 hint，打印提示结果。猜对或输入结束时退出。
+pub fn main() needs { std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {}
+
+@tag("step1")
+test "compare with a known secret" {
+    assert hint(1, 7) == "小了"
+    assert hint(16, 7) == "大了"
+    assert hint(7, 7) == "猜对了"
+}
+
+@tag("step1")
+test "range check comes first" {
+    assert hint(0, 7) == "请输入 1 到 16 的整数"
+    assert hint(17, 7) == "请输入 1 到 16 的整数"
+}
+
+@tag("step2")
+test "read one guess per line including the final unterminated line" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("8\n12")
+        assert read_guess()? == .Some(8)
+        assert read_guess()? == .Some(12)
+        assert read_guess()? == .None
+    }
+}
+
+@tag("step2")
+test "invalid input and blank line fall back to zero" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("abc\n\n7")
+        assert read_guess()? == .Some(0)
+        assert read_guess()? == .Some(0)
+        assert read_guess()? == .Some(7)
+        assert read_guess()? == .None
+    }
+}

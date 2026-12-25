@@ -1,0 +1,12 @@
+namespace lesson04
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    // TODO(Step 3): 读取 tasks.json 并解码为 Vec<Task>，文件不存在时使用空列表。
+    // 从 std.sys.Env.arg(0) 取命令（默认 list），从 arg(1) 取参数（默认空串）并去掉首尾空白。
+
+    // TODO(Step 4): add 添加非空标题，done 按编号调用 complete，list 只显示列表。
+    // 命令或参数无效时打印错误并返回 1。成功时仅在 command != "list" 时写回 tasks.json，
+    // 然后输出 render(tasks) 并返回 0。
+    0
+}
