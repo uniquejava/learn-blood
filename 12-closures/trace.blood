@@ -1,0 +1,17 @@
+namespace lesson12
+
+// 这里只为观察调用顺序而记录副作用。M 对应 map，A 对应 any。
+priv fn trace(scores: Vec<u64>) -> str {
+    let log = ""
+    let recorded = scores.map { score =>
+        log.push("M$score ")
+        score
+    }
+    log.push("| ")
+    let found = recorded.any { score =>
+        log.push("A$score ")
+        score >= 60
+    }
+    log.push("=> $found\n")
+    log
+}

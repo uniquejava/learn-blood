@@ -1,0 +1,49 @@
+namespace lesson11
+
+// 只包含可直接复制的分数。姓名单独由 Student 持有。
+@derive(Copy)
+priv struct Grade { points: u64 }
+priv struct Student { name: str, grade: Grade }
+
+// 一次只读借用，返回的视图仍借用传入的学生。
+priv fn name_of(student: Student) -> view str {
+    student.name
+}
+
+priv fn rename(mut student: Student, new_name: str) {
+    student.name = new_name.clone()
+}
+
+// 路线 A：原名单还要用，因此复制姓名，让 Map 拥有自己的键。
+priv fn index_scores(students: Vec<Student>) -> Map<str, Grade> {
+    let scores: Map<str, Grade> = Map.new()
+    for student in students {
+        scores.insert(student.name.clone(), student.grade)
+    }
+    scores
+}
+
+// 路线 B：接管名单，逐个取走学生，不再复制姓名。
+priv fn into_scores(move students: Vec<Student>) -> Map<str, Grade> {
+    let scores: Map<str, Grade> = Map.new()
+    for student in move students {
+        scores.insert(move student.name, student.grade)
+    }
+    scores
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
+    let students: Vec<Student> = [Student { name: "小夏", grade: Grade { points: 90 } }]
+    let old = index_scores(students)
+    let name = name_of(students[0])
+    std.sys.Stdio.write_out("改名前：$name\n")?
+
+    // name 的最后一次使用已结束，可以修改原名单了。
+    rename(mut students[0], "小林")
+    let current = into_scores(move students)
+
+    let before = old.get_view("小夏").get()?
+    let after = current.get_cloned("小林").get()?
+    std.sys.Stdio.write_out("旧索引：小夏 ${before.points}\n")?
+    std.sys.Stdio.write_out("新索引：小林 ${after.points}\n")?
+}

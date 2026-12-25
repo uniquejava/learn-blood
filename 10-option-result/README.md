@@ -1,6 +1,6 @@
 # 10 · 没填、填错和成功：Option、Result、? 与 ??
 
-[课程目录](../README.md) · [上一章](../09-injection/) · [完整示例](main.blood) · [八个测试](port_tests.blood)
+[课程目录](../README.md) · [上一章](../09-injection/) · [完整示例](main.blood) · [八个测试](port_tests.blood) · [下一章](../11-ownership/)
 
 假设你在写一个本地开发工具。用户没指定端口时用 8080，指定 3000 就用 3000。如果用户写成了 `3OOO`（字母 O），程序应该提醒他改正。若把这种错误也变成 8080，用户很可能一直在访问错误的端口。
 

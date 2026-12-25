@@ -1,0 +1,38 @@
+namespace lesson12
+
+// 规则由调用者提供。这里负责调用两次，把第一次的结果传给第二次。
+priv fn twice(score: u64, rule: u64 -> u64) -> u64 {
+    rule(rule(score))
+}
+
+// 不传参数给闭包。需要默认值时才调用它。
+priv fn first_or(scores: Vec<u64>, fallback: () -> u64) -> u64 {
+    scores.get_cloned(0) ?? fallback()
+}
+
+priv fn report(scores: Vec<u64>, pass: u64) -> str {
+    let passed = scores.filter { score => score >= pass }
+    let labels = passed.map { score => "$score 分" }
+    let excellent = scores.any { score => score >= 90 }
+    let failed = scores.count { score => score < pass }
+
+    let bonus: u64 = 2
+    let adjusted = twice(85) { score => score + bonus }
+    let first = first_or(passed) { 0 }
+
+    let text = "及格：${std.text.join(labels, "、")}\n"
+    text.push("有人达到 90 分：$excellent\n")
+    text.push("未及格人数：$failed\n")
+    text.push("两次加分后：$adjusted\n")
+    text.push("首个及格分（缺省 0）：$first\n")
+    text
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let scores: Vec<u64> = [55, 60, 85, 90, 100]
+    if std.sys.Env.arg(0) == .Some("trace") {
+        std.sys.Stdio.write_out(trace(scores))?
+    } else {
+        std.sys.Stdio.write_out(report(scores, 60))?
+    }
+}

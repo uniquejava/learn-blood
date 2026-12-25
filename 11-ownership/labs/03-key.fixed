@@ -1,0 +1,11 @@
+namespace lesson11
+
+priv fn record(mut scores: Map<str, u64>, name: str) {
+    scores.insert(name.clone(), 90)
+}
+
+pub fn main() {
+    let scores: Map<str, u64> = Map.new()
+    record(mut scores, "小夏")
+    assert scores.get_cloned("小夏") == .Some(90)
+}

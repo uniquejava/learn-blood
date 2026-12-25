@@ -1,0 +1,86 @@
+namespace lesson12
+
+test "parenthesized and trailing closures agree" {
+    assert twice(85, { x => x + 2 }) == 89
+    assert twice(85) { x => x + 2 } == 89
+}
+
+test "the second call uses the first result" {
+    let factor: u64 = 3
+    assert twice(2, { x => x * factor }) == 18
+}
+
+test "fallback runs only on empty input" {
+    let calls: u64 = 0
+    let actual = first_or([0]) {
+        calls += 1
+        42
+    }
+    assert actual == 0
+    assert calls == 0
+    let missing = first_or([], { =>
+        calls += 1
+        42
+    })
+    assert missing == 42
+    assert calls == 1
+}
+
+test "filter preserves order and duplicates and map changes the type" {
+    let scores: Vec<u64> = [61, 59, 60, 61]
+    let pass: u64 = 60
+    let passed = scores.filter { score => score >= pass }
+    let labels = passed.map { score => "$score 分" }
+    assert std.text.join(labels, "、") == "61 分、60 分、61 分"
+    assert scores.len() == 4
+    assert scores[1] == 59
+}
+
+test "any stops while count keeps going" {
+    let scores: Vec<u64> = [55, 60, 85, 90, 100]
+    let calls: u64 = 0
+    let found = scores.any { score =>
+        calls += 1
+        score >= 60
+    }
+    assert found
+    assert calls == 2
+    calls = 0
+    let passed = scores.count { score =>
+        calls += 1
+        score >= 60
+    }
+    assert passed == 4
+    assert calls == 5
+}
+
+test "empty input never matches" {
+    let scores: Vec<u64> = []
+    assert !scores.any({ x => x >= 60 })
+    assert scores.count({ x => x < 60 }) == 0
+    assert scores.map({ x => x + 1 }).is_empty()
+    assert scores.filter({ x => x >= 60 }).is_empty()
+}
+
+test "map finishes before any begins" {
+    assert trace([55, 60, 85]) == "M55 M60 M85 | A55 A60 => true\n"
+}
+
+test "a sorted copy can take two callback parameters" {
+    let scores: Vec<u64> = [70, 90, 80]
+    let sorted = scores.clone()
+    sorted.sort_by { a, b => b.cmp(a) }
+    assert sorted[0] == 90
+    assert scores[0] == 70
+}
+
+test "chain calls and disambiguate a closure in an if condition" {
+    let scores: Vec<u64> = [59, 60, 80]
+    let adjusted = scores.filter { x => x >= 60 }.map { x => x + 2 }
+    assert adjusted.len() == 2
+    if adjusted.any({ x => x == 82 }) {
+        assert adjusted[0] == 62
+    } else {
+        assert false
+    }
+}

@@ -1,0 +1,9 @@
+namespace lesson11
+
+priv struct Student { name: str, points: u64 }
+
+pub fn main() {
+    let first = Student { name: "小夏", points: 90 }
+    let second = first.clone()
+    assert second.points == first.points
+}

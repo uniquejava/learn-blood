@@ -1,0 +1,8 @@
+namespace lesson11
+
+pub fn main() {
+    let names: Vec<str> = ["小夏"]
+    let first = names[0]
+    names.push("小林")
+    assert first == "小夏"
+}

@@ -1,0 +1,11 @@
+namespace lesson11
+
+priv fn edit(mut name: str) {
+    name.push("同学")
+}
+
+pub fn main() {
+    let name = "小夏"
+    edit(mut name)
+    assert name == "小夏同学"
+}

@@ -1,0 +1,10 @@
+namespace lesson11
+
+priv fn edit(name: str) {
+    name.push("同学")
+}
+
+pub fn main() {
+    let name = "小夏"
+    edit(name)
+}

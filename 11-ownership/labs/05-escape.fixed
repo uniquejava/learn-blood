@@ -1,0 +1,10 @@
+namespace lesson11
+
+priv fn first_name() -> str {
+    let names: Vec<str> = ["小夏"]
+    names[0].clone()
+}
+
+pub fn main() {
+    assert first_name() == "小夏"
+}

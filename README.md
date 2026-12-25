@@ -1,4 +1,4 @@
-# Learn Blood · 给 Java 开发者的十次实验
+# Learn Blood · 给 Java 开发者的十二次实验
 
 从一个可以猜的数字开始，动手做 HTTP 并发下载，再用书店结算和端口配置对照 Java 与 Blood 的依赖注入和错误处理。每章都是独立的 Blood 包，进入章节目录后再运行命令。只想先学 JSON？直接从 [03 配置文件](03-config/) 开始。
 
@@ -15,7 +15,7 @@ blood test
 
 在终端输入数字并回车。猜中后程序退出，也可以按 Ctrl+D 结束。用编辑器打开 `main.blood`，先改一句提示，再跑测试，看看是哪条断言发现了变化。
 
-本课程用 Blood **0.0.22** 编写，`package.blood` 固定了版本。构建需要 Clang 16+。第 1 至 4 章、第 9 和第 10 章只用标准库。第 5 至 8 章带有 `package.lock`，首次运行时需要访问 GitHub 或使用本机已有的依赖缓存。无需手动克隆编译器仓库。HTTP 示例只连接本机，SQLite 使用内存库。
+本课程用 Blood **0.0.22** 编写，`package.blood` 固定了版本。构建需要 Clang 16+。第 1 至 4 章和第 9 至 12 章只用标准库。第 5 至 8 章带有 `package.lock`，首次运行时需要访问 GitHub 或使用本机已有的依赖缓存。无需手动克隆编译器仓库。HTTP 示例只连接本机，SQLite 使用内存库。
 
 | 章 | 做什么 | 重点 | 建议先试 |
 |---|---|---|---|
@@ -29,8 +29,12 @@ blood test
 | [08](08-download/) | 并发下载器 | 并发上限、所有权、局部失败 | 比较串行和并发 |
 | [09](09-injection/) | 书店结算与 Spring 依赖注入 | service、layer、needs、provide、bundle | 替换运费策略 |
 | [10](10-option-result/) | 端口配置与 Java 异常处理 | Option、Result、`?`、`??` | 比较不传参数与传空字符串 |
+| [11](11-ownership/) | 改名后的成绩表 | Ownership、Borrow、Move、Clone、Copy、View | 运行 `./lab.sh 4` 观察借用冲突 |
+| [12](12-closures/) | 用闭包生成成绩报告 | 高阶函数、尾随闭包、捕获、map、filter、any、count | 运行 `blood run -- trace` 观察调用顺序 |
 
 每章先预测输出，再跑示例，最后做练习。Java 片段用来对照语义，省略了 import 和部分外层类。`blood run` 运行的是 Blood 源码，无需安装 Java、Spring 或数据库服务。
+
+第 11 章配有六组故意触发编译错误的实验。进入 `11-ownership` 后运行 `./lab.sh`，脚本会核对诊断并运行对应的修正版。第 11 和第 12 章各有可选的 `./compare/run.sh`，需要 JDK 17+ 和支持 2021 edition 的 Rust 工具链。这些实验均独立于根目录的常规验证。
 
 ## 查 API 和排错
 

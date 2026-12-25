@@ -1,0 +1,51 @@
+namespace lesson11
+
+test "a view ends before rename" {
+    let student = Student { name: "小夏", grade: Grade { points: 90 } }
+    let name = name_of(student)
+    assert name == "小夏"
+    rename(mut student, "小林")
+    assert name_of(student) == "小林"
+}
+
+test "copying a grade keeps the original independent" {
+    let original = Grade { points: 90 }
+    let other = original
+    other.points = 100
+    assert original.points == 90
+    assert other.points == 100
+}
+
+test "clone a name before editing it" {
+    let name = "小夏"
+    let label = name.clone()
+    label.push("同学")
+    assert name == "小夏"
+    assert label == "小夏同学"
+}
+
+test "old and new maps keep different keys" {
+    let students: Vec<Student> = [Student { name: "小夏", grade: Grade { points: 90 } }]
+    let old = index_scores(students)
+    rename(mut students[0], "小林")
+    let current = into_scores(move students)
+    assert old.get_view("小夏").get()?.points == 90
+    assert old.get_view("小林").is_none()
+    assert current.get_cloned("小林").get()?.points == 90
+    assert current.get_view("小夏").is_none()
+}
+
+test "a cloned string survives replacing the map value" {
+    let names: Map<u64, str> = Map.new()
+    names.insert(1, "小夏")
+    let saved = names.get_cloned(1).get()?
+    names.insert(1, "小林")
+    assert saved == "小夏"
+    assert names.get_view(1).get()? == "小林"
+}
+
+test "both routes accept an empty class" {
+    let students: Vec<Student> = []
+    assert index_scores(students).len() == 0
+    assert into_scores(move students).len() == 0
+}

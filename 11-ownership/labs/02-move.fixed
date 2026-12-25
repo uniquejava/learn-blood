@@ -1,0 +1,8 @@
+namespace lesson11
+
+pub fn main() {
+    let name = "小夏"
+    let names: Vec<str> = []
+    names.push(name.clone())
+    assert name == "小夏"
+}
