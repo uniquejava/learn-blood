@@ -1,6 +1,6 @@
-# Learn Blood · 给 Java 开发者的八次实验
+# Learn Blood · 给 Java 开发者的九次实验
 
-从一个可以猜的数字开始，最后让两个 HTTP 请求同时在途，把书目保存到本地。每章都是独立的 Blood 包，进入章节目录后再运行命令。只想先学 JSON？直接从 [03 配置文件](03-config/) 开始。
+从一个可以猜的数字开始，动手做 HTTP 并发下载，最后用书店结算对照 Spring 和 Blood 的依赖注入。每章都是独立的 Blood 包，进入章节目录后再运行命令。只想先学 JSON？直接从 [03 配置文件](03-config/) 开始。
 
 ## 第一次运行
 
@@ -14,7 +14,7 @@ blood test
 
 在终端输入数字并回车。猜中后程序退出，也可以按 Ctrl+D 结束。用编辑器打开 `main.blood`，先改一句提示，再跑测试，看看是哪条断言发现了变化。
 
-本课程用 Blood **0.0.22** 编写，`package.blood` 固定了版本。构建需要 Clang 16+。前四章只用标准库。后四章带有 `package.lock`，首次运行时需要访问 GitHub 或使用本机已有的依赖缓存。无需手动克隆编译器仓库。HTTP 示例只连接本机，SQLite 使用内存库。
+本课程用 Blood **0.0.22** 编写，`package.blood` 固定了版本。构建需要 Clang 16+。第 1 至 4 章和第 9 章只用标准库。第 5 至 8 章带有 `package.lock`，首次运行时需要访问 GitHub 或使用本机已有的依赖缓存。无需手动克隆编译器仓库。HTTP 示例只连接本机，SQLite 使用内存库。
 
 | 章 | 做什么 | 重点 | 建议先试 |
 |---|---|---|---|
@@ -26,6 +26,7 @@ blood test
 | [06](06-api/) | REST 服务 | service、layer、路由 | 查不存在的书 |
 | [07](07-sqlite/) | SQLite 增删改查 | 参数绑定、资源释放 | 插入含单引号的书名 |
 | [08](08-download/) | 并发下载器 | 并发上限、所有权、局部失败 | 比较串行和并发 |
+| [09](09-injection/) | 书店结算与 Spring 依赖注入 | service、layer、needs、provide、bundle | 替换运费策略 |
 
 每章先预测输出，再跑示例，最后做练习。Java 片段用来对照语义，省略了 import 和部分外层类。`blood run` 运行的是 Blood 源码，无需安装 Java、Spring 或数据库服务。
 

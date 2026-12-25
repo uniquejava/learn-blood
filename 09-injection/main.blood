@@ -1,0 +1,52 @@
+namespace lesson09
+
+// 1. 两个契约。全章金额以分为单位。
+pub service Catalog {
+    fn price() -> u64
+}
+
+pub service Shipping {
+    fn fee(subtotal: u64) -> u64
+}
+
+// 2. 一种定价，两种运费策略。
+pub layer Catalog.Store: Catalog {
+    fn price() -> u64 { 4000 }
+}
+
+pub layer Shipping.Standard: Shipping {
+    fn fee(subtotal: u64) -> u64 {
+        if subtotal >= 10000 { 0 } else { 600 }
+    }
+}
+
+pub layer Shipping.Free: Shipping {
+    fn fee(subtotal: u64) -> u64 { 0 }
+}
+
+// 3. 一个名字概括依赖，另一个名字选定实现。
+priv bundle CheckoutNeeds = { Catalog, Shipping }
+priv bundle Store = { Catalog.Store, Shipping.Standard }
+
+priv fn subtotal(quantity: u64) -> u64 needs { Catalog } {
+    Catalog.price() * quantity
+}
+
+priv fn total(quantity: u64) -> u64 needs { CheckoutNeeds } {
+    let amount = subtotal(quantity)
+    amount + Shipping.fee(amount)
+}
+
+priv fn receipt(quantity: u64) -> str needs { CheckoutNeeds } {
+    "共 $quantity 本，实付 ${total(quantity)} 分"
+}
+
+// 4. 同一段结算逻辑，在两个作用域内选择不同实现。
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { Store } {
+        std.sys.Stdio.write_out("普通订单：${receipt(2)}\n")?
+    }
+    provide { Catalog.Store, Shipping.Free } {
+        std.sys.Stdio.write_out("包邮订单：${receipt(2)}\n")?
+    }
+}

@@ -1,10 +1,10 @@
 namespace lesson01
 
 priv fn hint(guess: u64, secret: u64) -> str {
-    if guess < 1 || guess > 16 { return "请输入 1 到 16 的整数" }
-    if guess < secret { return "小了" }
-    if guess > secret { return "大了" }
-    "猜对了"
+    if guess < 1 || guess > 16 { "请输入 1 到 16 的整数" }
+    else if guess < secret { "小了" }
+    else if guess > secret { "大了" }
+    else { "猜对了" }
 }
 
 priv fn read_guess() -> Option<u64> needs { std.sys.Stdio } fails { std.sys.IoError } {
