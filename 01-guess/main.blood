@@ -1,0 +1,33 @@
+namespace lesson01
+
+priv fn hint(guess: u64, secret: u64) -> str {
+    if guess < 1 || guess > 16 { return "请输入 1 到 16 的整数" }
+    if guess < secret { return "小了" }
+    if guess > secret { return "大了" }
+    "猜对了"
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    // 一个字节有 256 种取值，每个答案正好对应 16 种。
+    let secret = std.sys.Random.bytes(1)?[0].to_u64() % 16 + 1
+    while true {
+        std.sys.Stdio.write_out("猜一个数（1 到 16）> ")?
+        let line = std.bytes.Bytes.new()
+        if std.sys.Stdio.read_in(mut line)? == 0 { return }
+        let text = line.to_str() ?? ""
+        let guess = std.num.parse_u64(text.trim()) ?? 0
+        std.sys.Stdio.write_out("${hint(guess, secret)}\n")?
+        if guess == secret { return }
+    }
+}
+
+test "compare with a known secret" {
+    assert hint(1, 7) == "小了"
+    assert hint(16, 7) == "大了"
+    assert hint(7, 7) == "猜对了"
+}
+
+test "range check comes first" {
+    assert hint(0, 7) == "请输入 1 到 16 的整数"
+    assert hint(17, 7) == "请输入 1 到 16 的整数"
+}

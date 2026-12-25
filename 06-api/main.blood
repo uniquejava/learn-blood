@@ -1,0 +1,45 @@
+namespace lesson06
+
+@derive(std.Json)
+pub struct Book { id: u64, title: str }
+
+@derive(http.Api)
+pub service Books {
+    @http.get(path: "/books")
+    fn list() -> Vec<Book>
+
+    @http.get(path: "/books/{id}")
+    fn get(id: u64) -> Book fails { std.NotFound }
+}
+
+priv fn catalog() -> Vec<Book> {
+    [Book { id: 1, title: "Blood" }, Book { id: 2, title: "Java" }]
+}
+
+priv layer Shelf: Books {
+    fn list() -> Vec<Book> { catalog() }
+
+    fn get(id: u64) -> Book fails { std.NotFound } {
+        let books = catalog()
+        for book in books {
+            if book.id == id { return book.clone() }
+        }
+        fail std.NotFound {}
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, Shelf, Books.App } {
+        std.sys.Stdio.eprintln("http://127.0.0.1:18766/books")
+        http.serve(18766)?
+    }
+}
+
+test "read the catalog via loopback" {
+    provide { Shelf, Books.App, http.Call.Loopback } {
+        let api = Books.Client { base: "http://local" }
+        assert api.list()?.len() == 2
+        assert api.get(1)?.title == "Blood"
+        assert (try api.get(99)).is_err()
+    }
+}

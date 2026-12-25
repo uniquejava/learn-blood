@@ -1,0 +1,20 @@
+namespace lesson04
+
+@derive(std.Json)
+pub struct Task { title: str, done: bool }
+
+pub fn complete(mut tasks: Vec<Task>, number: u64) -> bool {
+    if number == 0 || number > tasks.len() { return false }
+    tasks[number - 1].done = true
+    true
+}
+
+pub fn render(tasks: Vec<Task>) -> str {
+    if tasks.is_empty() { return "还没有任务\n" }
+    let output = ""
+    for i in 0..tasks.len() {
+        let mark = if tasks[i].done { "x" } else { " " }
+        output.push("${i + 1}. [$mark] ${tasks[i].title}\n")
+    }
+    output
+}

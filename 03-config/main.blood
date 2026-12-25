@@ -1,0 +1,33 @@
+namespace lesson03
+
+@derive(std.Json)
+priv struct Config { name: str, port: u16 }
+
+priv fn load(path: str) -> Config needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let text = std.sys.Fs.read_text(path)?
+    std.json.decode<Config>(text)?
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let config = load("config.json")?
+    let json = std.json.encode(config)
+    std.sys.write_text("config.out.json", json)?
+    std.sys.Stdio.write_out("${config.name} 将使用端口 ${config.port}\n")?
+}
+
+test "configuration survives a JSON round trip" {
+    provide { std.sys.MemFs } {
+        let original = Config { name: "小夏", port: 8080 }
+        std.sys.write_text("demo.json", std.json.encode(original))?
+        let copy = load("demo.json")?
+        assert copy.name == original.name
+        assert copy.port == original.port
+    }
+}
+
+test "wrong field type is rejected" {
+    let text = r#"{"name":"Cyper","port":"abc"}"#
+    assert (try std.json.decode<Config>(text)).is_err()
+}

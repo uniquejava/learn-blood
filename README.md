@@ -1,0 +1,56 @@
+# Learn Blood · 给 Java 开发者的八次实验
+
+从一个可以猜的数字开始，最后让两个 HTTP 请求同时在途，把书目保存到本地。每章都是独立的 Blood 包，进入章节目录后再运行命令。只想先学 JSON？直接从 [03 配置文件](03-config/) 开始。
+
+## 第一次运行
+
+```sh
+cd ~/code/blood-projects/learn-blood
+blood --version
+cd 01-guess
+blood run
+blood test
+```
+
+在终端输入数字并回车。猜中后程序退出，也可以按 Ctrl+D 结束。用编辑器打开 `main.blood`，先改一句提示，再跑测试，看看是哪条断言发现了变化。
+
+本课程用 Blood **0.0.22** 编写，`package.blood` 固定了版本。构建需要 Clang 16+。前四章只用标准库。后四章带有 `package.lock`，首次运行时需要访问 GitHub 或使用本机已有的依赖缓存。无需手动克隆编译器仓库。HTTP 示例只连接本机，SQLite 使用内存库。
+
+| 章 | 做什么 | 重点 | 建议先试 |
+|---|---|---|---|
+| [01](01-guess/) | 猜数字 | 分支、循环、随机数 | 输入 17 |
+| [02](02-grades/) | 学生成绩 | Vec、Map、Option | 区分缺考和零分 |
+| [03](03-config/) | JSON 配置 | 派生、读写、错误传播 | 把端口改成字符串 |
+| [04](04-todo/) | 待办清单 | 包、文件分工、可变借用 | 重启后完成任务 |
+| [05](05-client/) | HTTP 客户端 | 请求、状态码、替身 | 用 404 返回合法 JSON |
+| [06](06-api/) | REST 服务 | service、layer、路由 | 查不存在的书 |
+| [07](07-sqlite/) | SQLite 增删改查 | 参数绑定、资源释放 | 插入含单引号的书名 |
+| [08](08-download/) | 并发下载器 | 并发上限、所有权、局部失败 | 比较串行和并发 |
+
+每章先预测输出，再跑示例，最后做练习。Java 片段用来对照语义，省略了 import 和部分外层类。`blood run` 运行的是 Blood 源码，无需安装 Java、Spring 或数据库服务。
+
+## 查 API 和排错
+
+在任一章节目录执行下面的命令。单引号让 shell 把星号原样传给 Blood。
+
+```sh
+blood guide list
+blood guide ownership
+blood guide effects
+blood map --sig 'std.json.*'
+blood show --docs std.json.decode
+blood show std.json.decode
+```
+
+改代码时先运行 `blood test`。测试只检查它触达的代码，改完入口后还要运行 `blood check` 和 `blood run`。在仓库根目录运行 `./verify.sh` 会逐章测试、检查类型、对本章源码做 lint 并构建。它不启动服务器，也不要求手动输入。首次编译 HTTP 和 SQLite 依赖可能较慢。
+
+## 把三章串起来
+
+终端 A 进入 `06-api` 运行 `blood run`，保持窗口打开。终端 B 从仓库根目录执行以下命令。
+
+```sh
+(cd 05-client && blood run -- live)
+(cd 08-download && blood run && cat book-1.json book-2.json)
+```
+
+看到 `#1 Blood` 和 `saved 2/2` 就完成了。回到终端 A 按 Ctrl+C。若端口 18766 被占用，先确认占用者，或将这三章源码里的端口一起换掉。第 3 章配置文件是独立练习，不会改变服务端口。

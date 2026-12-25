@@ -1,0 +1,35 @@
+namespace lesson07
+
+priv fn read_title(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query("SELECT title FROM books WHERE id = 1")?
+    let .Some(cell) = rows.cell(0, 0) else { return "(empty)" }
+    cell.as_str() ?? "(not text)"
+}
+
+priv fn demo(title: str) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_memory_rw()?
+    defer bsqlite.Database.close(move db)
+
+    let _ = db.exec("CREATE TABLE books(id INTEGER PRIMARY KEY, title TEXT NOT NULL)")?
+    let params: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text(title)]
+    let _ = db.exec_params("INSERT INTO books VALUES (1, ?)", params.view_of())?
+    let before = read_title(mut db)?
+    let _ = db.exec("UPDATE books SET title = 'Blood 2' WHERE id = 1")?
+    let after = read_title(mut db)?
+    let _ = db.exec("DELETE FROM books WHERE id = 1")?
+    [before, after, read_title(mut db)?]
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error, std.sys.IoError } {
+    let states = demo("Blood")?
+    std.sys.Stdio.write_out("${std.text.join(states, " -> ")}\n")?
+}
+
+test "bound text and three states" {
+    provide { std.sys.MemFs } {
+        let states = demo("O'Reilly")?
+        assert states[0] == "O'Reilly"
+        assert states[1] == "Blood 2"
+        assert states[2] == "(empty)"
+    }
+}

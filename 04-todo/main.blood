@@ -1,0 +1,29 @@
+namespace lesson04
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let path = "tasks.json"
+    let tasks: Vec<Task> = if std.sys.Fs.exists(path)? {
+        std.json.decode<Vec<Task>>(std.sys.Fs.read_text(path)?)?
+    } else { [] }
+
+    let command = std.sys.Env.arg(0) ?? "list"
+    let value = (std.sys.Env.arg(1) ?? "").trim()
+    if command == "add" && !value.is_empty() {
+        tasks.push(Task { title: value, done: false })
+    } else if command == "done" {
+        let number = std.num.parse_u64(value) ?? 0
+        if !complete(mut tasks, number) {
+            std.sys.Stdio.eprintln("找不到这个任务编号")
+            return
+        }
+    } else if command != "list" {
+        std.sys.Stdio.eprintln("用法：add \"任务内容\" | done 编号 | list")
+        return
+    }
+
+    if command != "list" {
+        std.sys.write_text(path, std.json.encode(tasks))?
+    }
+    std.sys.Stdio.write_out(render(tasks))?
+}

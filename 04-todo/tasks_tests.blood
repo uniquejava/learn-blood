@@ -1,0 +1,14 @@
+namespace lesson04
+
+test "user numbers start at one" {
+    let tasks: Vec<Task> = [Task { title: "学 Blood", done: false }]
+    assert !complete(mut tasks, 0)
+    assert !complete(mut tasks, 2)
+    assert render(tasks) == "1. [ ] 学 Blood\n"
+    assert complete(mut tasks, 1)
+    assert render(tasks) == "1. [x] 学 Blood\n"
+}
+
+test "empty list explains itself" {
+    assert render([]) == "还没有任务\n"
+}

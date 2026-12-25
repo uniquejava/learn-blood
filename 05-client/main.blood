@@ -1,0 +1,39 @@
+namespace lesson05
+
+@derive(std.Json)
+priv struct Book { id: u64, title: str }
+
+priv fn fetch(id: u64) -> Book needs { http.Client } fails { http.ClientError } {
+    let req = http.ClientRequest.get("http://127.0.0.1:18766/books/$id")
+        .with_timeout(http.ClientTimeout { total_ms: 5000 })
+    http.Client.execute(req)?.filter_status_ok()?.json<Book>()?
+}
+
+pub fn main() fails { http.ClientError, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let book = if std.sys.Env.arg(0) == .Some("live") {
+            let config = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+            provide { http.DnsLookup, http.ClientFetch(config) } { fetch(1)? }
+        } else {
+            provide { http.Client.Stub(.empty()) } {
+                http.ClientStubCtrl.on_get("/books/1", 200, r#"{"id":1,"title":"Blood"}"#)
+                fetch(1)?
+            }
+        }
+        std.sys.Stdio.write_out("#${book.id} ${book.title}\n")?
+    }
+}
+
+test "decodes the response" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/books/2", 200, r#"{"id":2,"title":"Java"}"#)
+        assert fetch(2)?.title == "Java"
+    }
+}
+
+test "rejects a non-success status even with valid JSON" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/books/9", 404, r#"{"id":9,"title":"Missing"}"#)
+        assert (try fetch(9)).is_err()
+    }
+}
