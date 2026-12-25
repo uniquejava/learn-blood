@@ -1,0 +1,51 @@
+namespace lesson14
+
+// 第 13 章的同一道题。块与块之间没有共享的计数器。
+@inline(never)
+priv fn sum(scores: Vec<u64>) -> u64 {
+    let total: u64 = 0
+    for score in scores {
+        if score >= 60 { total += score + 5 }
+    }
+    total
+}
+
+// 直接生成各块，拼起来仍是 0, 1, ..., 99, 0, ...。
+// 不能整除时，把多出的成绩依次分给前几块。
+priv fn batches(n: u64, workers: u64) -> Vec<Vec<u64>> {
+    assert workers > 0
+    let chunks: Vec<Vec<u64>> = []
+    let start: u64 = 0
+    for i in 0..workers {
+        let size = n / workers + (if i < n % workers { 1 } else { 0 })
+        let chunk = Vec.with_capacity<u64>(size)
+        for j in 0..size { chunk.push((start + j) % 100) }
+        chunks.push(move chunk)
+        start += size
+    }
+    chunks
+}
+
+@derive(Copy)
+priv struct Report { total: u64, fallback: u64 }
+
+priv fn parallel(move chunks: Vec<Vec<u64>>) -> Report needs { std.sys.Threads } {
+    let handles: Vec<std.sys.Thread<u64>> = []
+    let total: u64 = 0
+    let fallback: u64 = 0
+    for chunk in move chunks {
+        match std.sys.Thread.spawn(move chunk, { move scores => sum(scores) }) {
+            .Ok(handle) => handles.push(move handle),
+            .Err(err) => {
+                // 创建失败，这一块仍归调用方。其他线程照常运行。
+                total += sum(err.arg)
+                fallback += 1
+            },
+        }
+    }
+    // 先发完所有工作，再逐个取结果。
+    for handle in move handles {
+        total += std.sys.Thread.join(move handle)
+    }
+    Report { total, fallback }
+}

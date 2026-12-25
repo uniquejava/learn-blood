@@ -1,6 +1,6 @@
 # 13 · 只找第一个 90 分，为什么还要算完整个班？
 
-[课程目录](../README.md) · [上一章](../12-closures/) · [Blood 示例](main.blood) · [四种求和写法](sums.blood) · [百万条基准](benchmark.blood) · [七个测试](lazy_tests.blood)
+[课程目录](../README.md) · [上一章](../12-closures/) · [Blood 示例](main.blood) · [四种求和写法](sums.blood) · [百万条基准](benchmark.blood) · [七个测试](lazy_tests.blood) · [下一章：原生线程](../14-threads/)
 
 你在第 12 章看到了一个现象。明明 `any` 第二次判断就停了，前面的 `map` 却做了五次。那如果数据有一百万条呢？能不能像 JavaScript 的 `yield` 一样，需要一个就只算一个？
 

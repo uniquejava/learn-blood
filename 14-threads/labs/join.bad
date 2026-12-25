@@ -1,0 +1,8 @@
+namespace lesson14
+
+pub fn main() needs { std.sys.Threads } fails { std.sys.IoError } {
+    let handle = match std.sys.Thread.spawn(21u64, { move x => x * 2 }) {
+        .Ok(thread) => thread,
+        .Err(err) => fail err.error,
+    }
+}

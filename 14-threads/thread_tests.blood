@@ -1,0 +1,62 @@
+namespace lesson14
+
+test "a worker returns the adjusted sum including the boundary" {
+    provide { std.sys.Threads.Live } {
+        let report = parallel([[59, 60, 100]])
+        assert report.total == 170
+        assert report.fallback == 0
+    }
+}
+
+test "uneven chunks preserve the order across a wrap" {
+    let chunks = batches(103, 4)
+    assert chunks.len() == 4
+    assert chunks[0].len() == 26 && chunks[3].len() == 25
+    let pos: u64 = 0
+    for chunk in chunks {
+        for score in chunk {
+            assert score == pos % 100
+            pos += 1
+        }
+    }
+    assert pos == 103
+}
+
+test "workers can outnumber scores" {
+    let chunks = batches(2, 4)
+    assert chunks[0].len() == 1 && chunks[1].len() == 1
+    assert chunks[2].len() == 0 && chunks[3].len() == 0
+}
+
+test "a rejected spawn returns the original vector" {
+    provide { std.sys.Threads.Denied } {
+        let scores: Vec<u64> = [59, 60, 90]
+        match std.sys.Thread.spawn(move scores, { move xs => sum(xs) }) {
+            .Ok(thread) => {
+                let _ = std.sys.Thread.join(move thread)
+                assert false
+            },
+            .Err(err) => {
+                assert err.error.kind == .Denied
+                assert err.arg.len() == 3
+                assert err.arg[0] == 59 && err.arg[1] == 60 && err.arg[2] == 90
+            },
+        }
+    }
+}
+
+test "the caller handles every denied batch exactly once" {
+    provide { std.sys.Threads.Denied } {
+        let report = parallel([[60], [], [90, 59]])
+        assert report.fallback == 3
+        assert report.total == 160
+    }
+}
+
+test "uneven parallel and serial sums agree" {
+    provide { std.sys.Threads.Live } {
+        let report = parallel(batches(161, 4))
+        assert report.fallback == 0
+        assert report.total == 3380 + 65
+    }
+}

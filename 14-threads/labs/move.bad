@@ -1,0 +1,10 @@
+namespace lesson14
+
+pub fn main() needs { std.sys.Threads } fails { std.sys.IoError } {
+    let scores: Vec<u64> = [59, 60, 90]
+    let handle = match std.sys.Thread.spawn(move scores, { move xs => xs.len() }) {
+        .Ok(thread) => thread,
+        .Err(err) => fail err.error,
+    }
+    assert std.sys.Thread.join(move handle) == scores.len()
+}
