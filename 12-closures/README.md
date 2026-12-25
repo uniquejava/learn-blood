@@ -1,6 +1,6 @@
 # 12 · 从 Rust 的双竖线到 Blood 的尾随闭包
 
-[课程目录](../README.md) · [上一章](../11-ownership/) · [成绩报告](main.blood) · [执行顺序](trace.blood) · [九个测试](closures_tests.blood) · [Java](compare/Scores.java) · [Rust](compare/scores.rs)
+[课程目录](../README.md) · [上一章](../11-ownership/) · [成绩报告](main.blood) · [执行顺序](trace.blood) · [九个测试](closures_tests.blood) · [Java](compare/Scores.java) · [Rust](compare/scores.rs) · [下一章](../13-lazy/)
 
 五个分数依次是 55、60、85、90、100。第二个分数已经及格。如果先 `map` 再问“有人及格吗”，后面三个分数还会经过 `map` 吗？
 

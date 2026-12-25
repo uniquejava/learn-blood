@@ -1,0 +1,60 @@
+namespace lesson13
+
+// 接管原向量，用 pos 记录下一次要检查的位置。
+priv struct Adjusted {
+    scores: Vec<u64>
+    pos: u64
+}
+
+impl std.Iter<u64> for Adjusted {
+    fn next(mut it: Self) -> Option<u64> {
+        while it.pos < it.scores.len() {
+            let score = it.scores[it.pos]
+            it.pos += 1
+            if score >= 60 { return .Some(score + 5) }
+        }
+        .None
+    }
+}
+
+priv fn demo() needs { std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
+    let scores: Vec<u64> = [55, 60, 85, 90, 100]
+
+    let reads: u64 = 0
+    let passed = scores.filter { x =>
+        reads += 1
+        x >= 60
+    }
+    let adjusted = passed.map { x => x + 5 }
+    let eager = adjusted.find { x => x >= 90 }
+    std.sys.Stdio.write_out("立即求值：读了 $reads 项，首个达标值 ${eager.get()?}\n")?
+
+    let it = Adjusted { scores: move scores, pos: 0 }
+    std.sys.Stdio.write_out("创建迭代器：读了 ${it.pos} 项\n")?
+    while it.next() is .Some(value) {
+        std.sys.Stdio.write_out("next → $value，已读 ${it.pos} 项\n")?
+        if value >= 90 { break }
+    }
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.NotFound } {
+    let mode = std.sys.Env.arg(0) ?? "demo"
+    if mode == "bench" {
+        benchmark()?
+    } else {
+        demo()?
+        if mode == "compare" { compare_million()? }
+    }
+}
+
+// 四种语言用相同的输入核对短路位置与全量求和。此处不计时。
+priv fn compare_million() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let it = Adjusted { scores: million(), pos: 0 }
+    while it.next() is .Some(value) {
+        if value >= 90 { break }
+    }
+    let reads = it.pos
+    let total = sum_cursor(mut it)
+    assert reads == 86 && total == 33800000
+    std.sys.Stdio.write_out("百万项：首次达标读了 $reads 项，全量求和 $total\n")?
+}

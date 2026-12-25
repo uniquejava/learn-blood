@@ -1,0 +1,48 @@
+namespace lesson13
+
+test "one next skips failures and preserves the remaining input" {
+    let it = Adjusted { scores: [55, 60, 85, 90, 100], pos: 0 }
+    assert it.pos == 0
+    assert it.next() == .Some(65)
+    assert it.pos == 2
+    assert it.next() == .Some(90)
+    assert it.pos == 3
+    assert it.next() == .Some(95)
+}
+
+test "the cursor stays exhausted" {
+    let it = Adjusted { scores: [59, 60, 59], pos: 0 }
+    assert it.next() == .Some(65)
+    assert it.next().is_none()
+    assert it.next().is_none()
+    assert it.pos == 3
+}
+
+test "the iterator also supports a for loop" {
+    let it = Adjusted { scores: [59, 60, 60, 100], pos: 0 }
+    let total: u64 = 0
+    for n in it { total += n }
+    assert total == 235
+}
+
+priv fn check_sums(move scores: Vec<u64>, expected: u64) {
+    assert sum_chain(scores) == expected
+    assert sum_loop(scores) == expected
+    assert sum_fused(scores) == expected
+    let data = Adjusted { scores: move scores, pos: 0 }
+    assert sum_cursor(mut data) == expected
+    assert data.pos == data.scores.len()
+    assert sum_cursor(mut data) == expected
+}
+
+test "empty input" { check_sums([], 0) }
+test "no passing scores" { check_sums([0, 1, 59], 0) }
+test "boost only after filtering and do not cap at 100" {
+    check_sums([55, 59, 60, 60, 100], 235)
+}
+
+test "one period of the million element workload" {
+    let scores: Vec<u64> = []
+    for n in 0..100 { scores.push(n) }
+    check_sums(move scores, 3380)
+}

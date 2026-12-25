@@ -1,0 +1,32 @@
+namespace lesson13
+
+// 题目：将所有及格分数加 5，求和。输入为 0 到 100 的整数。
+priv fn sum_chain(scores: Vec<u64>) -> u64 {
+    let passed = scores.filter { x => x >= 60 }
+    let adjusted = passed.map { x => x + 5 }
+    adjusted.fold(0, { acc, x => acc + x })
+}
+
+priv fn sum_cursor(mut it: Adjusted) -> u64 {
+    it.pos = 0
+    let total: u64 = 0
+    while it.next() is .Some(value) { total += value }
+    total
+}
+
+priv fn sum_loop(scores: Vec<u64>) -> u64 {
+    let total: u64 = 0
+    for x in scores {
+        if x >= 60 { total += x + 5 }
+    }
+    total
+}
+
+priv fn sum_fused(scores: Vec<u64>) -> u64 {
+    std.iter.filter_map_fold<u64, u64, u64>(
+        scores.view_of(), 0,
+        { x => x >= 60 },
+        { x => x + 5 },
+        { move acc, move x => acc + x },
+    )
+}

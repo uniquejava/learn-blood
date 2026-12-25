@@ -1,0 +1,68 @@
+namespace lesson13
+
+// 所有方案读取同一批分数，只有迭代器方案推进 pos。
+@derive(Copy)
+priv enum Method { Chain, Cursor, Loop, Fused }
+
+@inline(never)
+priv fn compute(method: Method, mut data: Adjusted) -> u64 {
+    match method {
+        .Chain => sum_chain(data.scores),
+        .Cursor => sum_cursor(mut data),
+        .Loop => sum_loop(data.scores),
+        .Fused => sum_fused(data.scores),
+    }
+}
+
+@derive(Copy)
+priv struct Sample { ns: u64, allocations: u64, bytes: u64 }
+
+priv fn measure(method: Method, mut data: Adjusted) -> Sample {
+    let count = std.perf.heap_allocs()
+    let bytes = std.perf.heap_bytes()
+    let start = std.perf.now_ns()
+    let total = compute(method, mut data).black_box()
+    let elapsed = std.perf.now_ns() - start
+    let used = std.perf.heap_bytes() - bytes
+    let calls = std.perf.heap_allocs() - count
+    assert total == 33800000
+    Sample { ns: elapsed, allocations: calls, bytes: used }
+}
+
+priv fn print_row(label: str, samples: Vec<Sample>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let times = samples.map { s => s.ns }
+    times.sort()
+    let first = samples[0]
+    for s in samples {
+        assert s.allocations == first.allocations && s.bytes == first.bytes
+    }
+    let mid = times.len() / 2
+    let median = (times[mid - 1] + times[mid]) / 2
+    std.sys.Stdio.write_out("$label\t$median\t${first.allocations}\t${first.bytes}\n")?
+}
+
+priv fn million() -> Vec<u64> {
+    let scores = Vec.with_capacity<u64>(1000000)
+    for i in 0..1000000 { scores.push(i % 100) }
+    scores
+}
+
+priv fn benchmark() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let data = Adjusted { scores: million(), pos: 0 }
+    let methods: Vec<Method> = [.Chain, .Cursor, .Loop, .Fused]
+    let groups: Vec<Vec<Sample>> = [[], [], [], []]
+    // 预热 4 轮，测 20 轮。每轮轮换起始方案，平衡先后顺序。
+    for round in 0..24 {
+        for offset in 0..4 {
+            let i = (round + offset) % 4
+            let sample = measure(methods[i], mut data)
+            if round >= 4 { groups[i].push(sample) }
+        }
+    }
+    std.sys.Stdio.write_out("N=1000000  sum=33800000  warmup=4  samples=20\n")?
+    std.sys.Stdio.write_out("method\tmedian_ns\tallocs\tbytes\n")?
+    print_row("chain", groups[0])?
+    print_row("cursor", groups[1])?
+    print_row("loop", groups[2])?
+    print_row("fused", groups[3])?
+}
