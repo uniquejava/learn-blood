@@ -16,6 +16,8 @@ blood test
 
 从空目录状态开始，最后能看到 `1. [x] 阅读 Blood 文档` 和 `2. [ ] 写一个测试`。已有清单会继续累积，请按实际编号操作。`--` 后面的参数交给程序，`std.sys.Env.arg(0)` 对应 `add` 等子命令。双引号让带空格的标题成为一个参数。
 
+输入无效编号或错误命令时，程序会打印错误并返回退出码 1。执行成功返回 0。可以在命令结束后立即运行 `echo $?` 查看。
+
 ## 一个包里的三个文件
 
 [package.blood](package.blood) 把入口设为 `lesson04.main`。三个源文件都声明 `namespace lesson04`，同一个命名空间可以按职责拆成多个文件。`main.blood` 处理命令行和 JSON，`tasks.blood` 负责修改与显示，`tasks_tests.blood` 只测任务逻辑。
