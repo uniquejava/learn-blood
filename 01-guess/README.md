@@ -52,7 +52,7 @@ blood test --list
 - `@tag("step1")`：`compare with a known secret`、`range check comes first`
 - `@tag("step2")`：`read one guess per line including the final unterminated line`、`invalid input and blank line fall back to zero`
 
-接下来我们按 **Step 1 → Step 2 → Step 3** 的顺序把 `starter/main.blood` 里的 `TODO` 逐个补全；每完成一步就跑对应的 `--tag stepN` 测试验证。如果中途卡壳，随时可以对照 [solution/main.blood](solution/main.blood)。
+接下来我们按 **Step 1 → Step 2 → Step 3** 的顺序把 `starter/main.blood` 里的 `TODO` 逐个补全；每完成一步就跑对应的 `--tag stepN` 测试验证。**提示**：动手前先跑一次 `blood test --tag step1` 看到红灯是正常的（因为函数里还是占位代码），写完代码再跑变绿才算过关。如果中途卡壳，随时可以对照 [solution/main.blood](solution/main.blood)。
 
 ---
 

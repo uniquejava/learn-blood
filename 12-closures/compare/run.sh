@@ -2,11 +2,17 @@
 # 对比最终结果，并显示相同操作的实际调用顺序。
 set -eu
 cd "$(dirname "$0")/.."
+target=${1:-solution}
+case "$target" in
+    starter|solution) ;;
+    *) echo "用法：$0 [starter|solution]" >&2; exit 2 ;;
+esac
+
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/blood-closures.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 
-blood build -o "$tmp/scores-blood"
+(cd "$target" && blood build -o "$tmp/scores-blood")
 javac --release 17 -encoding UTF-8 -d "$tmp" compare/Scores.java
 rustc --edition=2021 compare/scores.rs -o "$tmp/scores-rust"
 "$tmp/scores-blood" > "$tmp/blood.txt"

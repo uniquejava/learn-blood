@@ -1,0 +1,37 @@
+namespace lesson07
+
+priv fn read_title(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    // TODO(Step 1): 查询 1 号书的标题，无行时返回 "(empty)"，非文本时返回 "(not text)"。
+    ""
+}
+
+priv fn demo(title: str) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    // TODO(Step 2): 打开内存数据库并安排关闭，建表后绑定 title 插入，更新为 Blood 2，再删除。每次修改后记录标题。
+    []
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error, std.sys.IoError } {
+    // TODO(Step 3): 调用 demo("Blood")，以 " -> " 连接三个状态并打印。
+}
+
+@tag("step1")
+test "read_title returns empty placeholder or stored text" {
+    provide { std.sys.MemFs } {
+        let db = bsqlite.Database.open_memory_rw()?
+        defer bsqlite.Database.close(move db)
+        let _ = db.exec("CREATE TABLE books(id INTEGER PRIMARY KEY, title TEXT NOT NULL)")?
+        assert read_title(mut db)? == "(empty)"
+        let _ = db.exec("INSERT INTO books VALUES (1, 'Blood')")?
+        assert read_title(mut db)? == "Blood"
+    }
+}
+
+@tag("step2")
+test "bound text and three states" {
+    provide { std.sys.MemFs } {
+        let states = demo("O'Reilly")?
+        assert states[0] == "O'Reilly"
+        assert states[1] == "Blood 2"
+        assert states[2] == "(empty)"
+    }
+}

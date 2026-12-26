@@ -1,157 +1,70 @@
 # 14 · 启动线程并取回结果
 
-[目录](../README.md#已有章节) · [运行示例](../README.md#运行书里的小例子) · [上一章](../13-lazy/) · [任务池与结构化并发](../ROADMAP.md#并发与并行)
+[目录](../README.md#已有章节) · [上一章](../13-lazy/) · [练习起点](starter/) · [参考答案](solution/) · [路线图](../ROADMAP.md)
 
-[用 join 取回小计](#用-join-取回小计) · [线程创建失败时取回数据](#线程创建失败时取回数据) · [比较一到八个线程](#比较一到八个线程) · [源码和练习](#源码和练习)
+这一章我们用“把一百万条成绩拆给多个线程计算”为例，讲清楚 Blood 的原生线程：核心只有两个函数——`Thread.spawn` 负责启动子线程，`Thread.join` 等它跑完并把结果带回来。你还会亲眼看到 Blood 在并发上的两个独门保护：线程句柄是**绝对不能忘记消费的线性值**，而当线程万一创建失败时，交出去的数据还能通过错误值完整退回来由主线程兜底。
 
-这一章可以单独阅读，我们用“把一百万条成绩拆给多个线程计算”为例，讲清楚 Blood 的原生线程：核心只有两个函数，`Thread.spawn` 负责启动子线程，`Thread.join` 等它跑完并把结果带回来——顺便看看在 Blood 里，如果线程万一创建失败，你还能把交出去的数据完整拿回来。
+（需要原生构建环境；Wasm 和 Blood VM 暂不支持 `Thread.spawn`。）
 
-在本章目录运行 `blood run`，就能看到一个极简热身结果（需要原生构建环境；Wasm 和 Blood VM 暂不支持 `Thread.spawn`）：
+## 先看成品效果
+
+默认 `demo` 模式会先用子线程算一个热身乘法 `21 × 2`，再用工作线程把 `[59, 60, 90]` 按[第 13 章](../13-lazy/)的规则（及格分数加 5 分）求和：
 
 ```text
 21 × 2 = 42
 sum=160 fallback=0
 ```
 
-## 在线程里做乘法
+其中 `59` 被跳过，`60` 和 `90` 变成 `65` 和 `95` 合计 `160`；`fallback=0` 表示没有任何一块退回给主线程代算。
 
-先看 [main.blood](main.blood) 里的 `demo`，它把数字 `21` 和一段乘法逻辑一块丢给 `spawn`：
-
-```rust
-let handle = match std.sys.Thread.spawn(21u64, { move x => x * 2 }) {
-    .Ok(thread) => thread,
-    .Err(err) => fail err.error,
-}
-let answer = std.sys.Thread.join(move handle)
-```
-
-这三步其实非常直白：
-
-1. `spawn` 尝试拉起一条专用的操作系统线程，第一个参数是交给它的数据，第二个参数是[第 12 章](../12-closures/)学过的闭包（这里直接把 `21u64` 显式传进去，闭包压根不用捕获外面的变量）。
-2. 创建成功时拿到一个 `Thread<u64>` 句柄，尖括号里写着子线程以后会交回的类型。此时子线程可能还没开跑，也可能已经算完收工了。
-3. 最后调用 `join` 等它退出、回收句柄并把 `42` 拿到手，主线程这才能安心用上这个结果。
-
-不妨动手把 `{ move x => x * 2 }` 改成 `{ move x => x + 2 }` 再跑一次，第一行就会变成 `23`。玩完记得改回来，下面我们要用完全相同的套路把整块成绩交给工作线程。
-
-## 用 join 取回小计
-
-算分规则还是[第 13 章](../13-lazy/)那套：及格分数加 5 分。面对 `[59, 60, 90]`，59 被跳过，60 和 90 变成 65 和 95，合计 160；`fallback=0` 说明没有哪一块需要主线程亲自兜底代算。
-
-打开 [scores.blood](scores.blood) 里的 `parallel` 函数。`demo` 只传了一块数据，先顺着这张图看清所有权是怎么跨线程交接的：
-
-```text
-主线程                                  工作线程
-拥有 [59, 60, 90]
-    │
-    ├── spawn(move chunk, …) ────────► 接管 scores
-    │                                      │
-保存 Thread<u64>                       sum(scores) 只读借用并求和
-    │                                      │
-    └── join(move handle) ◄──────────── 交回 160
-```
-
-跨线程传出去的是拥有所有权的 `Vec<u64>`；进到工作线程以后，`sum(scores)` 只需借用它就好。所有跨线程的参数和返回值都必须满足 `std.Portable` 约束；而且因为每个工作线程只算自己那一小块，互不碰同一个 `total`，最后由主线程统一汇总，天然就没有写冲突。
-
-如果手里有 A、B 两块数据，`join` 写在哪里，直接决定两块算得能不能重叠：
-
-```text
-甲    启动 A → 等 A → 启动 B → 等 B
-乙    启动 A → 启动 B → 等 A → 等 B
-```
-
-甲的写法把“并发”写成了串行——启动 B 之前早把 A 等完了；乙先把所有启动成功的句柄存进 `handles`，再另起一个循环逐一 `join`。注意：就算主线程先去等 A，B 也完全可能先算完干等着，**等待的顺序不代表完成的顺序**（至于操作系统到底让不让它们真正同时跑在不同 CPU 核心上，还得看可用核心数和系统负载）。
-
-## 遗漏 join 的编译错误
+另外三种内置模式还可以演示“线程创建被拒时的兜底”、“一到八个工作线程结果校验”以及“百万条成绩的多核加速实测”：
 
 ```sh
-./lab.sh join
-```
-
-跑完对比一下[错误版](labs/join.bad)和[修正版](labs/join.fixed)（脚本会在临时目录检查错误版是否按预期报错，再验证并运行修正版）。错误版会撞上这句：
-
-```text
-rejected linear_not_consumed: linear value `handle` must be consumed before scope exit
-```
-
-[第 11 章](../11-ownership/)里普通的值离开作用域时编译器会顺手释放掉，但 `Thread<T>` 是个 `linear struct`（线性结构体）——规矩更严：正常离开作用域前必须**恰好消费一次**！你可以把句柄转交给调用方，或者像本例一样用 `join(move handle)` 消耗掉，哪怕子线程只算了个小小乘法，也不准把句柄丢在局部变量里不管不顾。所以后面那个看似普通的 `for handle in move handles` 也很关键——循环逐个把句柄取走，送进 `join` 完成消耗。
-
-## 移动后的向量
-
-```sh
-./lab.sh move
-```
-
-[错误版](labs/move.bad)想让工作线程返回成绩条数，并在主线程里拿旧变量 `scores` 核对：
-
-```rust
-assert std.sys.Thread.join(move handle) == scores.len()
-```
-
-编译器二话不说报了 `use_after_move`：`spawn(move scores, …)` 早把向量送出去了，`join` 只带回闭包的返回值（这里是个数字），等再久也不会让旧变量死而复生。
-
-[修正版](labs/move.fixed)的解法很干脆——在 `move` 之前先把 `let count = scores.len()` 记下来。主线程既然只想知道长度，何必克隆整条向量？当然，要是后面真还需要用原向量，直接让工作线程把向量本身作为结果交回来、用新变量接住就行。
-
-## 线程创建失败时取回数据
-
-假如线程创建干脆失败了呢？在下面这个测试里，我们故意禁止创建任何子线程，第一块 `[59, 60]` 算得 65，第二块 `[90]` 算得 95，两块都退回给主线程亲自算，所以 `fallback` 等于 2：
-
-```rust
-test "two batches without worker threads" {
-    provide { std.sys.Threads.Denied } {
-        let report = parallel([[59, 60], [90]])
-        assert report.total == 160
-        assert report.fallback == 2
-    }
-}
-```
-
-哪怕把数据拉到一百万条分成四块，用 `denied` 模式跑一遍，主线程照样能兜底算出完整总和：
-
-```sh
+cd 14-threads/solution
+blood run
 blood run -- denied
-```
-
-```text
-sum=33800000 fallback=4
-```
-
-奥秘就在 `main.blood` 里的 `denied` 借用了[第 9 章](../09-injection/)学的 `provide`——直接给同一份 `parallel` 代码塞入 `std.sys.Threads.Denied`，不用真把系统线程耗光，就能稳稳测试创建失败的分支：
-
-```rust
-match std.sys.Thread.spawn(move chunk, { move scores => sum(scores) }) {
-    .Ok(handle) => handles.push(move handle),
-    .Err(err) => {
-        total += sum(err.arg)
-        fallback += 1
-    },
-}
-```
-
-留意 `.Err(err)` 这条分支：`spawn` 失败时返回的 `Thread.SpawnError` 不光带有错误原因 `err.error`，还贴心地把你刚才交出去的数据通过 `err.arg` 完整还了回来！虽说原本的 `chunk` 变量已经作废了，但主线程可以直接从错误值里借出这份成绩本地算完，再接着发下一块，最后再去 `join` 那些成功启动的线程。
-
-举个例子：假设一共四块，每块 250,000 项，只有第 3 块创建线程失败了：
-
-| 块编号 | 谁来算这一块 | 主线程怎么拿到小计 |
-|---|---|---|
-| 1、2、4 | 三个工作线程 | 三次 `join`，各自交回 8,450,000 |
-| 3 | 主线程自己兜底 | 调 `sum(err.arg)` 得到 8,450,000 |
-| 合计 | 四块不重不漏各算一遍 | 33,800,000，`fallback=1` |
-
-这里要特别区分两种“失败”：`spawn` 返回 `.Err` 说明线程根本没起成功，任务一行都没跑过，本地直接重算安全得很；要是线程已经启动、业务代码跑了一半才失败，那应该让工作函数返回[第 10 章](../10-option-result/)的 `Result`，等 `join` 之后再处理——可别把已经运行过的任务当作创建失败随便重跑。
-
-另外，[测试文件](thread_tests.blood)不仅测了 `.Denied`，还逐一核对了退回向量的每个元素——光核对总和的话，两条成绩换了顺序可抓不出来。
-
-## 比较一到八个线程
-
-```sh
+blood run --release -- compare
 blood run --release -- bench
 ```
 
-### 先检查有没有漏算
+体验完成品记得回到 `14-threads/`，我们从 `starter/` 起步，分 3 步把多线程求和与兜底逻辑亲手写出来。
 
-一百万条数据还是 `0` 到 `99` 循环一万遍，标准答案依然是 **33,800,000**。
+---
 
-拆分数据时有个老坑：直接写 `n / workers` 会把余数丢掉！试着把 103 条数据分给 4 个线程，可以先在草稿纸上划一划每块的起止位置，再对照 [scores.blood](scores.blood) 里的 `batches`：
+## 准备工作：认识目录结构并确认起点
+
+打开 [14-threads/](.) 目录，看看这一章的完整文件布局：
+
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson14`、入口 `lesson14.main` 和工具链版本 `0.0.23`。
+- [starter/scores.blood](starter/scores.blood)：并发计算模块，**已经提前为你保留好了 `@derive(Copy) priv struct Report { total: u64, fallback: u64 }`**，留出了 Step 1（`sum`、`batches`）和 Step 2（`parallel`）的 `TODO`。
+- [starter/main.blood](starter/main.blood)：主程序入口，**已经保留好了 `main()` 模式分发器（调度 `demo`、`denied`、`compare`、`bench` 四种模式）**，留出了 Step 3 要实现的 `demo`、`denied` 和 `compare`。
+- [starter/benchmark.blood](starter/benchmark.blood)：**已经完整保留好的基准测量模块**（包含 `serial` 基线、预热 5 轮、测 20 轮与轮换测量顺序）。
+- [starter/thread_tests.blood](starter/thread_tests.blood)：独立测试文件，包含 7 条按步骤打好 `@tag` 的单元测试。
+- [lab.sh](lab.sh) 与 [labs/](labs/)：两个专门演示线性句柄遗漏 `join` 和跨线程 `use_after_move` 的编译错误实验。
+- [compare/](compare/)：[Grades.java](compare/Grades.java)、[grades.rs](compare/grades.rs) 与三语言对照脚本 [compare/run.sh](compare/run.sh)。
+
+先进入 `starter/`，确认初始环境是通的：
+
+```sh
+cd 14-threads/starter
+blood check
+blood test --list
+```
+
+你会看到 `ok: check`，以及列出的 7 条分步测试：
+
+- `@tag("step1")`：`sum filters passing scores and adds five`、`uneven chunks preserve the order across a wrap`、`workers can outnumber scores`
+- `@tag("step2")`：`a worker returns the adjusted sum including the boundary`、`a rejected spawn returns the original vector`、`the caller handles every denied batch exactly once`、`uneven parallel and serial sums agree`
+
+> **动手前先跑一次 `blood test --tag step1` 看到红灯是正常的，写完代码再跑变绿才算过关。**
+
+如果中途卡壳，随时可以对照 [solution/](solution/)。
+
+---
+
+## Step 1：在 `scores.blood` 实现 `sum` 和 `batches`——先保证单块计算与分片不重不漏
+
+拆分数据时有个经典老坑：直接写 `n / workers` 会把余数丢掉！试着把 103 条数据分给 4 个线程，余数 `3` 会依次分给前三块，所以前三块各多拿 1 条：
 
 | 块 | 原始下标（含两端） | 长度 | 包含的分数 |
 |---|---|---:|---|
@@ -160,19 +73,218 @@ blood run --release -- bench
 | 3 | 52–77 | 26 | 52 到 77 |
 | 4 | 78–102 | 25 | 78 到 99，再接 0、1、2 |
 
-余数 3 会依次分给前三块，所以前三块各多拿 1 条。而且生成每块时必须写 `(start + j) % 100`；要是手滑写成 `j % 100`，每一块都会傻傻地从 0 重新数起——偏偏一百万除以 `1, 2, 4, 8` 得到的块长全都是 `100` 的整数倍，四组百万级大样本居然全都能蒙混过关！不信你可以故意改错一下跑 `blood test`，看看哪个小样本测试第一时间把它揪出来（记得改完还原）。
+而且生成每块时必须写 `(start + j) % 100`；要是手滑写成 `j % 100`，每一块都会从 `0` 重新数起——偏偏 `1,000,000` 除以 `1, 2, 4, 8` 得到的块长全都是 `100` 的整数倍，四组百万级大样本居然全都能蒙混过关！所以小样本的跨周期分片测试非常关键。
 
-### 明确计时范围
+### 改哪里
 
-[benchmark.blood](benchmark.blood) 打印的 `workers` 只统计新建的工作线程数：`0` 代表主线程单枪匹马直接算，`1` 代表主线程新拉起 1 条工作线程并等它交回全部结果——注意，这两个档位实际干活的都只有 1 条线程。
+打开 [starter/scores.blood](starter/scores.blood)，找到带 `// TODO(Step 1)` 注释的 `sum` 和 `batches` 函数。
+
+### 写什么
+
+补全 `sum` 和 `batches`：
+
+```rust
+// 第 13 章的同一道题。块与块之间没有共享的计数器。
+@inline(never)
+priv fn sum(scores: Vec<u64>) -> u64 {
+    let total: u64 = 0
+    for score in scores {
+        if score >= 60 { total += score + 5 }
+    }
+    total
+}
+
+// 直接生成各块，拼起来仍是 0, 1, ..., 99, 0, ...。
+// 不能整除时，把多出的成绩依次分给前几块。
+priv fn batches(n: u64, workers: u64) -> Vec<Vec<u64>> {
+    assert workers > 0
+    let chunks: Vec<Vec<u64>> = []
+    let start: u64 = 0
+    for i in 0..workers {
+        let size = n / workers + (if i < n % workers { 1 } else { 0 })
+        let chunk = Vec.with_capacity<u64>(size)
+        for j in 0..size { chunk.push((start + j) % 100) }
+        chunks.push(move chunk)
+        start += size
+    }
+    chunks
+}
+```
+
+### 为什么这样写
+
+1. **无共享计数器**：`sum` 只借用自己拿到的那一块 `scores: Vec<u64>` 并算出局部和，工作线程之间完全不碰同一个 `total`，从根源上消除了写冲突。
+2. **用 `move chunk` 把每块装进外层 `Vec`**：我们在[第 11 章](../11-ownership/)学过，把局部构建好的向量交进外层容器需要显式写 `move chunk`。
+3. **工人比数据还多也能处理**：当 `n = 2, workers = 4` 时，`n / workers == 0`、`n % workers == 2`，前两块长度为 `1`，后两块长度为 `0`，不会除以零也不会丢失数据。
+
+### 怎么验证
+
+在 `14-threads/starter` 目录下运行第 1 步的 3 条测试：
+
+```sh
+blood test --tag step1
+```
+
+预期 3 条测试全部通过：`"sum filters passing scores and adds five"`、`"uneven chunks preserve the order across a wrap"`、`"workers can outnumber scores"`。
+
+---
+
+## Step 2：在 `scores.blood` 实现 `parallel`——并发派发、收集 `join` 与失败取回 `err.arg`
+
+先顺着下面这张图看清所有权是怎么跨线程交接的：
+
+```text
+主线程                                  工作线程
+拥有 chunk (Vec<u64>)
+    │
+    ├── spawn(move chunk, …) ────────► 接管 scores
+    │                                      │
+保存 Thread<u64>                       sum(scores) 只读借用并求和
+    │                                      │
+    └── join(move handle) ◄──────────── 交回小计 u64
+```
+
+如果手里有 A、B 两块数据，`join` 写在哪里直接决定两块算得能不能重叠：
+
+```text
+甲    启动 A → 等 A → 启动 B → 等 B   （假并发：串行等待）
+乙    启动 A → 启动 B → 等 A → 等 B   （先把所有线程起起来，再逐个 join）
+```
+
+### 改哪里
+
+打开 [starter/scores.blood](starter/scores.blood)，在已经保留好的 `Report` 结构体下方找到 `// TODO(Step 2)` 处的 `parallel` 函数。
+
+### 写什么
+
+补全 `parallel`：
+
+```rust
+priv fn parallel(move chunks: Vec<Vec<u64>>) -> Report needs { std.sys.Threads } {
+    let handles: Vec<std.sys.Thread<u64>> = []
+    let total: u64 = 0
+    let fallback: u64 = 0
+    for chunk in move chunks {
+        match std.sys.Thread.spawn(move chunk, { move scores => sum(scores) }) {
+            .Ok(handle) => handles.push(move handle),
+            .Err(err) => {
+                // 创建失败，这一块仍归调用方。其他线程照常运行。
+                total += sum(err.arg)
+                fallback += 1
+            },
+        }
+    }
+    // 先发完所有工作，再逐个取结果。
+    for handle in move handles {
+        total += std.sys.Thread.join(move handle)
+    }
+    Report { total, fallback }
+}
+```
+
+### 为什么这样写
+
+1. **所有权跨线程交接 + `Portable` 约束**：`std.sys.Thread.spawn(move chunk, { move scores => sum(scores) })` 的第一个参数显式把 `chunk` 移交过去，第二个参数是[第 12 章](../12-closures/)学过的闭包——因为数据显式传进来了，闭包完全不需要捕获外层变量。所有跨线程的参数和返回值都必须满足 `std.Portable` 约束。
+2. **`Thread<u64>` 是必须消费的线性句柄**：成功启动后得到 `Thread<u64>`，放进 `handles` 里等全部派发完毕再统一用 `for handle in move handles` 逐一 `join(move handle)`。注意：**等待的顺序不代表完成的顺序**（后面的线程完全可能先算完干等着），而 `linear struct` 规矩会强制你在正常离开作用域前必须把每个句柄消费掉。
+3. **创建失败时从 `err.arg` 完整取回数据**：假如某几块创建线程失败（`.Err(err)`），`Thread.SpawnError` 不光带有错误原因 `err.error`，还贴心地把刚才移交出去的数据通过 `err.arg` 原封不动退回来！主线程直接调用 `sum(err.arg)` 本地算完并把 `fallback += 1` 就行。
+   - **区分两种“失败”**：`spawn` 返回 `.Err` 说明线程根本没起成功，任务一行都没跑过，本地直接重算完全安全；要是线程已经启动、业务代码跑了一半才失败，那应该让工作函数返回[第 10 章](../10-option-result/)的 `Result`，等 `join` 之后再处理，可别把跑了一半的任务随便重跑。
+
+### 怎么验证
+
+运行第 2 步的 4 条测试：
+
+```sh
+blood test --tag step2
+```
+
+预期 4 条测试全部通过：
+
+- `"a worker returns the adjusted sum including the boundary"`（`provide { std.sys.Threads.Live }` 下 `[59, 60, 100]` 算得 `170`）
+- `"a rejected spawn returns the original vector"`（`provide { std.sys.Threads.Denied }` 下验证 `err.error.kind == .Denied` 且退回的 `err.arg` 每个元素顺序分毫不差）
+- `"the caller handles every denied batch exactly once"`（3 批全部被拒时 `fallback == 3`、`total == 160`）
+- `"uneven parallel and serial sums agree"`（`batches(161, 4)` 算得 `3380 + 65`）
+
+---
+
+## Step 3：在 `main.blood` 实现 `demo`、`denied` 和 `compare`
+
+### 改哪里
+
+打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 3)` 注释的 `demo`、`denied` 和 `compare` 函数（底部的 `main()` 分发器已经帮你写好）。
+
+### 写什么
+
+补全这三个入口模式函数：
+
+```rust
+priv fn demo() needs { std.sys.Threads, std.sys.Stdio } fails { std.sys.IoError } {
+    let handle = match std.sys.Thread.spawn(21u64, { move x => x * 2 }) {
+        .Ok(thread) => thread,
+        .Err(err) => fail err.error,
+    }
+    let answer = std.sys.Thread.join(move handle)
+    std.sys.Stdio.write_out("21 × 2 = $answer\n")?
+
+    let scores: Vec<u64> = [59, 60, 90]
+    let report = parallel([move scores])
+    std.sys.Stdio.write_out("sum=${report.total} fallback=${report.fallback}\n")?
+}
+
+priv fn denied() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { std.sys.Threads.Denied } {
+        let report = parallel(batches(1000000, 4))
+        assert report.total == 33800000 && report.fallback == 4
+        std.sys.Stdio.write_out("sum=${report.total} fallback=${report.fallback}\n")?
+    }
+}
+
+priv fn compare() needs { std.sys.Threads, std.sys.Stdio } fails { std.sys.IoError } {
+    let counts: Vec<u64> = [1, 2, 4, 8]
+    for workers in counts {
+        let report = parallel(batches(1000000, workers))
+        assert report.fallback == 0 && report.total == 33800000
+        std.sys.Stdio.write_out("workers=$workers sum=${report.total}\n")?
+    }
+}
+```
+
+### 为什么这样写
+
+1. **用 `provide` 轻松测试线程创建失败**：`denied` 借用了[第 09 章](../09-injection/)学过的 `provide`——直接给同一份 `parallel` 代码注入 `std.sys.Threads.Denied`，不用真把操作系统线程耗光，就能稳稳演练一百万条分成 4 块全部退回主线程兜底的场景（且 `denied` 自己的签名里甚至不再需要 `needs { std.sys.Threads }`）。
+2. **`demo` 里把创建错误转成 `IoError`**：`Thread.spawn(21u64, ...)` 失败时可以把底层原因 `err.error` 直接 `fail` 出去，因为本例中它已经属于 `std.sys.IoError` 通道。
+
+### 怎么验证
+
+在 `14-threads/starter` 目录下依次检查并跑通四种模式：
+
+```sh
+blood check
+blood run
+blood run -- denied
+blood run --release -- compare
+blood run --release -- bench
+```
+
+预期依次输出：
+
+- `blood run`：`21 × 2 = 42` 与 `sum=160 fallback=0`
+- `blood run -- denied`：`sum=33800000 fallback=4`
+- `blood run --release -- compare`：依次打出 `workers=1`、`2`、`4`、`8` 的 `sum=33800000`
+- `blood run --release -- bench`：输出 `N=1000000 sum=33800000 warmup=5 samples=20` 以及 `workers=0,1,2,4,8` 的中位耗时（纳秒）
+
+---
+
+## 比较一到八个线程：百万条成绩的并发实测
+
+来看看 `benchmark.blood` 测量时究竟把哪些成本包了进去（[benchmark.blood](starter/benchmark.blood) 打印的 `workers` 只统计新建的工作线程数：`0` 代表主线程直接算，`1` 代表新拉起 1 条工作线程并等它交回全部结果——这两个档位实际干活的都只有 1 条线程）：
 
 - **计时前**：先把各块各自拥有的向量造好（实际业务里如果起点是一个现成大数组，还得另算切分或复制的成本）。
-- **计时内**：把消费输入、拉起线程、计算、等待、汇总以及释放输入全都包进来（主线程基线 `0` 也同样消费输入，所有档位共用同一个 `sum`）。
-- **计时后**：校验总和等于 `33800000` 且 `fallback == 0`。每档先预热 5 轮、正式测 20 轮，每轮轮换出场顺序，最后排序取中间两次的平均值（单位是纳秒）。
+- **计时内**：把消费输入、拉起线程、计算、等待、汇总以及释放输入全都包进来（主线程基线 `0` 也会消费输入，所有档位共用同一个 `sum`）。
+- **计时后**：校验 `report.fallback == 0 && total == 33800000`。每档先预热 5 轮、正式测 20 轮，每轮轮换出场顺序，最后排序取中间两次的平均值（纳秒）。
 
-### 本机实测
+### 本机实测参考
 
-测试环境：macOS 15.7.4、arm64、Blood 0.0.23。对同一个 Release 可执行文件连跑三次，下表是每次把 `median_ns` 除以一百万后保留三位小数的结果：
+测试环境：macOS 15.7.4、arm64、Blood 0.0.23。对同一个 Release 可执行文件连跑三次，下表是把 `median_ns` 除以一百万后保留三位小数的值：
 
 | 新建工作线程 | 第一次 ms | 第二次 ms | 第三次 ms |
 |---:|---:|---:|---:|
@@ -182,57 +294,86 @@ blood run --release -- bench
 | 4 | 0.420 | 0.448 | 0.435 |
 | 8 | 0.377 | 0.355 | 0.318 |
 
-拿第二次实测来看，`0.651 ÷ 0.355 ≈ 1.83`——在这台机器上，8 个工作线程把耗时压低了约 45%。之所以没到 8 倍加速，是因为创建和回收线程本身要花时间、多核心还会抢内存带宽、主线程也得汇总，光看这张表还分不出哪一项拖得最狠。
+拿第二次实测来看，`0.651 ÷ 0.355 ≈ 1.83`——8 个工作线程把耗时压低了约 45%。之所以没到 8 倍加速，是因为创建和回收线程本身要花时间、多核心还会抢内存带宽、主线程也得汇总；同时 `0` 和 `1` 档实际都在用一条线程算分，系统调度和 CPU 缓存波动轻易就能盖过差异，不要拿这两行的差值当成精确的“线程启动成本”。此外，[第 13 章](../13-lazy/)复用同一个输入向量，而这里把释放输入也算进了计时区，跨章对比时要留意这个口径差别。
 
-再瞄一眼 `0` 和 `1` 两行：第一轮新建线程稍微慢了一点，后两轮反而稍微快了点。因为两者实际都在用一条线程算分，系统调度和 CPU 缓存波动轻易就能盖过差异，千万别拿这两行的差值当成精确的“线程启动成本”。此外，[第 13 章](../13-lazy/)是复用同一个输入向量，而这里的计时把释放输入也算进去了，跨章对比数字时记得把这一点记在心里。
+---
 
-## Java 和 Rust 对照
+## 动手实验：用 `./lab.sh` 看懂 `join` 与 `move` 的编译错误
+
+回到 `14-threads/` 章根目录，运行 [lab.sh](lab.sh) 亲自触发并修好线程相关的两个经典编译错误（脚本会在临时目录校验 `.bad` 是否按预期报错，再检查并运行 `.fixed`，全程不改原文件）：
 
 ```sh
+cd ..
+./lab.sh join
+./lab.sh move
+# 或一口气跑两个：
+./lab.sh
+```
+
+1. **实验一 `join`（[labs/join.bad](labs/join.bad) → [labs/join.fixed](labs/join.fixed)）**：
+   错误版启动线程拿到 `handle` 后直接结束 `main`，编译器会立刻拒绝：
+   ```text
+   rejected linear_not_consumed: linear value `handle` must be consumed before scope exit
+   ```
+   [第 11 章](../11-ownership/)里的普通值离开作用域会自动释放，但 `Thread<T>` 是 `linear struct`（线性结构体）：正常离开作用域前必须**恰好消费一次**（比如交给 `std.sys.Thread.join(move handle)`）。
+2. **实验二 `move`（[labs/move.bad](labs/move.bad) → [labs/move.fixed](labs/move.fixed)）**：
+   错误版把 `move scores` 交给 `Thread.spawn` 后，又在 `join` 那行写 `scores.len()`，直接触发 `use_after_move`——因为 `join` 只带回闭包的返回值，等再久也不会让旧变量 `scores` 死而复生。修正版在 `move` 之前先把 `let count = scores.len()` 记下来。
+
+---
+
+## 最终验收
+
+回到 `14-threads/starter/` 目录下跑完所有门禁检查：
+
+```sh
+cd starter
+blood test
+blood check
+blood lint main.blood
+blood lint scores.blood
+blood lint benchmark.blood
+blood lint thread_tests.blood
+blood build
+```
+
+7 条测试全部通过、四个 `.blood` 文件 lint 和构建全绿后，回到 `14-threads/` 对比 `starter/` 与 `solution/`：
+
+```sh
+cd ..
+diff -ru starter solution
+```
+
+---
+
+## Java / Rust 对照
+
+在 `14-threads/` 章根目录运行 [compare/run.sh](compare/run.sh)（需要 JDK 17+ 和 Rust 2021+），它会把 Blood、Java 和 Rust 三个版本一起编译运行并逐行核对 1、2、4、8 线程的求和数据（这里只对齐结果，不做跨语言跑分）：
+
+```sh
+# 用参考答案 solution/ 与 Java、Rust 对照
 ./compare/run.sh
+
+# 用你自己写好的 starter/ 代码与 Java、Rust 对照
+./compare/run.sh starter
 ```
 
-这个脚本会实际编译运行 [Blood](scores.blood)、[Java](compare/Grades.java) 和 [Rust](compare/grades.rs) 三个版本，逐行核对下面四组结果（三版都用独立数据块，先全部启动再统一等待；这里只对齐结果，不做跨语言跑分）：
-
-```text
-workers=1 sum=33800000
-workers=2 sum=33800000
-workers=4 sum=33800000
-workers=8 sum=33800000
-```
-
-### Java · 线程和计算结果是两个对象
-
-```java
-var task = new FutureTask<>(() -> sum(chunk));
-var thread = new Thread(task);
-thread.start();
-```
-
-等所有线程都启动完，再对每一组执行下面两步：
-
-```java
-thread.join();
-total += task.get();
-```
-
-Java 里职责分成了两半：[Thread.join()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Thread.html#join()) 只管等线程退出（返回 `void`），而 [FutureTask.get()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/FutureTask.html#get()) 才负责拿回返回值（其实只要结果的话，单调 `get()` 也会顺便等完，拆开写方便看清各自分工）。
-
-这里还要留神一个坑：Java Lambda 捕获的是数组引用，虽说局部变量 `chunk` 得是 final 或事实不可变，可数组里面的元素依然能改。哪怕主线程在启动后手滑写一句 `chunk[0] = 0`，照样能编过，运行时就会和工作线程撞出数据竞争——所以示例里每轮专门新建数组，交出去后主线程绝对不再碰。
-
-### Rust · 闭包取得向量，句柄可以被丢弃
-
-```rust
-let handle = thread::Builder::new()
-    .spawn(move || sum(&chunk))
-    .expect("创建线程失败");
-```
-
-`move` 让闭包直接接管了 `Vec<u64>`，里面的 `&chunk` 再借给 `sum`。对比一下：Rust 是靠闭包捕获把向量带过去的，Blood 则是把向量当成 `spawn` 的显式参数传过去的。
-
-至于失败路径，[Rust 的 Builder::spawn](https://doc.rust-lang.org/std/thread/struct.Builder.html#method.spawn) 创建失败只返回 `io::Error`，并没有直接附带把闭包里的向量退回来的字段，所以示例用 `expect` 报错退出。成功时调用 [JoinHandle::join](https://doc.rust-lang.org/std/thread/struct.JoinHandle.html#method.join) 消费句柄并拿到 `Result`（还能区分正常返回还是子线程 panic）。另外在 Rust 里，就算把 `JoinHandle` 直接丢掉也能编过——线程只是变成后台分离状态，代价是再也没法等它或拿结果了。
-
-### Blood · 创建失败与成功各有一条所有权路径
+- **Java · 线程和计算结果是两个对象**：
+  ```java
+  var task = new FutureTask<>(() -> sum(chunk));
+  var thread = new Thread(task);
+  thread.start();
+  // 全部启动后：
+  thread.join();
+  total += task.get();
+  ```
+  Java 里 `Thread.join()` 只管等线程退出（返回 `void`），`FutureTask.get()` 才拿回返回值。而且 Java Lambda 捕获的是数组引用，如果主线程在启动后手滑修改 `chunk[0] = 0`，编译器管不住，运行时就会撞出数据竞争。
+- **Rust · 闭包取得向量，句柄可以被丢弃**：
+  ```rust
+  let handle = thread::Builder::new()
+      .spawn(move || sum(&chunk))
+      .expect("创建线程失败");
+  ```
+  Rust 靠 `move ||` 闭包捕获把向量带进线程；`Builder::spawn` 失败只返回 `io::Error`，不直接附带退回向量；且就算把 `JoinHandle` 丢掉不调 `join()` 也能编译通过（线程会变成后台分离状态）。
 
 | 对比维度 | Java 17 示例 | Rust 示例 | Blood 0.0.23 示例 |
 |---|---|---|---|
@@ -242,21 +383,21 @@ let handle = thread::Builder::new()
 | 能把句柄顺手扔掉吗？ | 可以不调 `join` | 可以，线程会分离 | 正常路径上必须消费或转交，漏了编不过 |
 | 线程创建失败怎么办？ | 示例让异常往外抛 | 示例直接 `expect` 停下 | 从 `err.arg` 把数据拿回来，主线程自己算 |
 
-### 再看第 8 章的两个下载请求
+### 再看第 08 章的两个下载请求
 
-回头对照一下[第 8 章的并发下载](../08-download/main.blood)：那里用的是 `std.tasks.PoolTasks` 和 `http.Client.Reactor`。`execute_all(requests.view_of(), 2)` 里的那个 `2`，限制的是“同时在途的请求数量”，可别误以为它开了两条操作系统线程——第一个请求在傻等网络回包时，另一个请求就能顺便推进。
+回头对照一下[第 08 章的并发下载](../08-download/)：那里用的是 `std.tasks.PoolTasks` 和 `http.Client.Reactor`，`execute_all(requests.view_of(), 2)` 限制的是“同时在途的请求数量”——第一个请求在等网络回包时，另一个请求就能顺便推进（解决的是“等 I/O 的时候别干耗着”）。而这一章的 `parallel(batches(1000000, 2))` 是实打实申请两条操作系统线程去跑纯 CPU 计算（解决的是“怎么让纯计算早点干完”）。
 
-而这一章的 `parallel(batches(1000000, 2))` 是实打实去申请两条专用线程。两块成绩都需要实打实的 CPU 算力，只有系统真把它们调度到不同核心上同时开算，才会同时跑起来。前者解决的是“等 I/O 的时候别干耗着”，后者解决的是“怎么让纯计算早点干完”。
+---
 
-## 源码和练习
+## 课后挑战
 
-[入口](main.blood) · [分块与求和](scores.blood) · [六个测试](thread_tests.blood) · [基准](benchmark.blood)
+做完主流程后，继续在 `starter/`（或独立练习目录）挑战下面三个练习：
 
-1. **把向量再带回来**：把 [move.fixed](labs/move.fixed) 拷到一个独立练习包里，改让闭包把传入的向量原封不动作为返回值交回来；用新变量接住 `join` 的结果，验证第 2 项确实是 `60`。想一想：原来的 `scores` 变量这时候能重新使用吗？
-2. **故意写成假并发**：把 `parallel` 的 `.Ok` 分支改成当场 `join` 并累加，删掉 `handles` 列表和后面的等待循环。先跑 `blood test`，再测 Release 耗时——答案一样，能说明发生了并行吗？
-3. **把任务缩成 100 倍小**：只改 `benchmark.blood`（不动三语言对照的百万项输入），把基准输入改成 `10,000` 项，同步更新输出标签和预期总和 `338,000`。跑完看看这回哪一档最快？再恢复成一百万项，感受一下线程调度开销和计算规模之间的拉锯。
+1. **把向量再带回来**：把 `labs/move.fixed` 拷到一个独立临时练习目录（顺便带上 `package.blood`），改让工作闭包把传入的向量原封不动作为返回值交回来；用新变量接住 `join` 的结果，写断言验证第 2 项确实是 `60`。想一想：原来的 `scores` 变量这时候能重新使用吗？
+2. **故意写成假并发**：把 `starter/scores.blood` 里 `parallel` 的 `.Ok` 分支改成当场 `join` 并累加，删掉 `handles` 列表和后面的等待循环。先跑 `blood test`，再跑 `blood run --release -- bench` 观察耗时变化——答案一样，能说明发生了并行吗？（测完记得改回先全部 `spawn` 再统一 `join` 的真并发写法。）
+3. **把任务缩成 100 倍小**：只改 `starter/benchmark.blood`（不动三语言对照的百万项输入），把基准输入改成 `10,000` 项，同步更新输出标签和预期总和 `338000`。跑 `blood run --release -- bench` 看看这回哪一档最快？再恢复成一百万项，感受一下线程调度开销和计算规模之间的拉锯。
 
-如果想直接翻看本机安装的线程 API 和约束定义，在本章目录运行下面几条命令即可：
+如果想直接翻看本机安装的线程 API 和约束定义，可以在 `starter/` 目录运行下面几条命令：
 
 ```sh
 blood show std.sys.Thread

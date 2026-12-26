@@ -64,7 +64,7 @@ blood check
 blood test --list
 ```
 
-你会看到 `ok: check` 以及 5 条按步骤标记的测试（`step1` 1 条、`step2` 2 条、`step4` 2 条）。现在让我们分 4 步把它全部点亮！参考答案随时可在 [solution/](solution/) 查看。
+你会看到 `ok: check` 以及 5 条按步骤标记的测试（`step1` 1 条、`step2` 2 条、`step4` 2 条）。**提示**：动手前先跑一次 `blood test --tag step1` 看到红灯是正常的（因为函数里还是占位代码），写完代码再跑变绿才算过关。现在让我们分 4 步把它全部点亮！参考答案随时可在 [solution/](solution/) 查看。
 
 ---
 

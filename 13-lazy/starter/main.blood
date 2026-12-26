@@ -1,0 +1,29 @@
+namespace lesson13
+
+// 接管原向量，用 pos 记录下一次要检查的位置。
+priv struct Adjusted {
+    scores: Vec<u64>
+    pos: u64
+}
+
+impl std.Iter<u64> for Adjusted {
+    // TODO(Step 1): 每读一项就推进 pos，返回首个及格分加 5，耗尽后保持 .None。
+    fn next(mut it: Self) -> Option<u64> { .None }
+}
+
+// TODO(Step 3): 比较立即求值和逐次 next，输出找到首个加分后达到 90 的值时的读取次数。
+priv fn demo() needs { std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.NotFound } {
+    let mode = std.sys.Env.arg(0) ?? "demo"
+    if mode == "bench" {
+        benchmark()?
+    } else {
+        demo()?
+        if mode == "compare" { compare_million()? }
+    }
+}
+
+// 四种语言用相同的输入核对短路位置与全量求和。此处不计时。
+// TODO(Step 3): 在百万项中记录首次达标位置，再用 sum_cursor 求全量总和。
+priv fn compare_million() needs { std.sys.Stdio } fails { std.sys.IoError } {}

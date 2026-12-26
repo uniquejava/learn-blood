@@ -1,0 +1,4 @@
+namespace lesson12
+
+// TODO(Step 3): 记录 map 和 any 的调用顺序，any 遇到首个及格分即停止。
+priv fn trace(scores: Vec<u64>) -> str { "" }

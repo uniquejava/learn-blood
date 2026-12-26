@@ -1,0 +1,81 @@
+namespace lesson10
+
+priv fn fallback(mut calls: u64) -> u64 {
+    calls += 1
+    8080
+}
+
+@tag("step1")
+test "a default keeps zero and false" {
+    let zero: Option<u64> = .Some(0)
+    let flag: Option<bool> = .Some(false)
+    assert (zero ?? 42) == 0
+    assert !(flag ?? true)
+}
+
+@tag("step1")
+test "option fallback runs only when missing" {
+    let calls: u64 = 0
+    let present: Option<u64> = .Some(3000)
+    let missing: Option<u64> = .None
+    assert (present ?? fallback(mut calls)) == 3000
+    assert calls == 0
+    assert (missing ?? fallback(mut calls)) == 8080
+    assert calls == 1
+}
+
+@tag("step1")
+test "normalize keeps empty string distinct from missing" {
+    assert normalize(.None).is_none()
+    assert normalize(.Some("   ")) == .Some("")
+}
+
+@tag("step2")
+test "defaulting a failure discards the reason" {
+    assert (parse_port("abc") ?? 8080) == 8080
+    assert (parse_port("0") ?? 8080) == 8080
+    assert (parse_port("3000") ?? 8080) == 3000
+}
+
+@tag("step2")
+test "parse_port separates invalid format from out of range" {
+    assert parse_port("80")? == 80
+    assert (try parse_port("abc")) == .Err(.Invalid)
+    assert (try parse_port("0")) == .Err(.OutOfRange)
+    assert (try parse_port("65536")) == .Err(.OutOfRange)
+}
+
+@tag("step3")
+test "missing is different from an empty string" {
+    assert endpoint(.None).value()? == "http://localhost:8080"
+    assert endpoint(.Some("")).error()? == .Invalid
+}
+
+@tag("step3")
+test "trim and accept both endpoints" {
+    assert endpoint(.Some(" 1 ")).value()? == "http://localhost:1"
+    assert endpoint(.Some("65535")).value()? == "http://localhost:65535"
+}
+
+@tag("step3")
+test "result propagates the reason" {
+    assert endpoint(.Some("-1")).error()? == .Invalid
+    assert endpoint(.Some("abc")).error()? == .Invalid
+    assert endpoint(.Some("0")).error()? == .OutOfRange
+    assert endpoint(.Some("65536")).error()? == .OutOfRange
+    assert endpoint(.Some("18446744073709551616")).error()? == .OutOfRange
+}
+
+@tag("step3")
+test "convert between missing and failed" {
+    let missing: Option<u64> = .None
+    let result = missing.ok_or(PortError.Invalid)
+    assert result.is_err()
+    assert result.ok().is_none()
+}
+
+@tag("step3")
+test "result default" {
+    let result: Result<u64, PortError> = .Err(.Invalid)
+    assert (result.unwrap_or(8080)) == 8080
+}

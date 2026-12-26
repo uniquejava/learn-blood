@@ -1,0 +1,13 @@
+namespace lesson12
+
+// TODO(Step 1): 连续调用规则两次，第二次使用第一次的结果。
+priv fn twice(score: u64, rule: u64 -> u64) -> u64 { 0 }
+
+// TODO(Step 1): 取首个成绩，仅在为空时调用 fallback。
+priv fn first_or(scores: Vec<u64>, fallback: () -> u64) -> u64 { 0 }
+
+// TODO(Step 2): 列出及格分，用 any 和 count 统计，再展示 85 两次加 2 和首个及格分。
+priv fn report(scores: Vec<u64>, pass: u64) -> str { "" }
+
+// TODO(Step 4): 用 [55, 60, 85, 90, 100] 生成及格线为 60 的报告，参数为 trace 时输出调用顺序。
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {}

@@ -1,36 +1,17 @@
 # 13 · 用迭代器找第一个达标的分数
 
-[目录](../README.md#已有章节) · [运行示例](../README.md#运行书里的小例子) · [上一章](../12-closures/) · [下一章](../14-threads/)
+[目录](../README.md#已有章节) · [上一章](../12-closures/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../14-threads/)
 
-[实现迭代器](#实现迭代器) · [四种语言的写法](#四种语言的写法) · [百万条成绩的耗时和内存](#百万条成绩的耗时和内存) · [源码和练习](#源码和练习)
+在[第 12 章](../12-closures/)我们通过 `trace` 实验亲眼看到，Blood 的 `Vec.filter` 和 `Vec.map` 都是“立即求值”——每调一次就会把整份新列表建出来。这一章咱们换个思路，自己从零实现一个**惰性迭代器**：假设要给及格的成绩各加 5 分（不封顶），找出加分后第一个达到 90 的成绩——面对 `[55, 60, 85, 90, 100]` 这组数据，其实看到 `85` 就已经找到答案了，后面的分数根本不用算！顺便我们还会把一百万条成绩放进“链式向量”、“自定义迭代器”、“手写 `for` 循环”和“标准库融合函数”四种写法里，用真实基准测一测耗时和堆内存分配差距。
 
-在 Blood 里，`Vec.filter` 和 `Vec.map` 都是“立即求值”——每调一次就会把整份新列表建出来（详细演示见[第 12 章](../12-closures/)）。这一章咱们换个思路，单独从零写一个**惰性迭代器**：假设要给及格的成绩各加 5 分（不封顶），找出加分后第一个达到 90 的成绩——在下面这组数据里，其实只要看到 85 就已经找到答案了，后面的分数根本不用算！
-
-## 用 filter、map 和 find 查成绩
+## 先看成品效果
 
 ```text
 原始分数    55    60    85    90    100
 加分后      跳过  65    90    95    105
 ```
 
-哪怕直接把三行拆开写成先筛选再加分再查找，前面的 `filter` 和 `map` 依然会把 `90` 和 `100` 一并算完塞进新向量里（这也是[第 12 章](../12-closures/)演示过的立即求值行为）：
-
-```rust
-let scores: Vec<u64> = [55, 60, 85, 90, 100]
-let passed = scores.filter { x => x >= 60 }
-let adjusted = passed.map { x => x + 5 }
-let first = adjusted.find { x => x >= 90 }
-```
-
-| 这一步调用 | 实际看了几项输入 | 返回结果 |
-|---|---:|---|
-| `filter` | 5 | `[60, 85, 90, 100]` |
-| `map` | 4 | `[65, 90, 95, 105]` |
-| `find` | 2 | `.Some(90)` |
-
-哪怕把这三行连写成一句话，`Vec.filter` 和 `Vec.map` 返回的依然是实打实的 `Vec`。
-
-在本章目录运行 `blood run`，就能直接对比“立即求值”和“迭代器按需拉取”到底少读了多少项（注意这里的“读了几项”统计的是检查过的**原始分数**个数，同一个分数在后续阶段被处理时不会重复算）：
+跑通程序后，默认模式会直接对比“立即求值（`filter` + `map` + `find`）”和“自定义迭代器按需拉取（`Adjusted.next`）”各自检查了多少个原始分数：
 
 ```text
 立即求值：读了 5 项，首个达标值 90
@@ -39,9 +20,7 @@ next → 65，已读 2 项
 next → 90，已读 3 项
 ```
 
-## 惰性求值和短路
-
-这里其实有两股力量在配合：`find` 一命中就刹车，这叫**短路**；而把筛选和加分拖到调用 `next()` 时才现算，这叫**惰性求值**。两招合用，连最后两项的加法和中间向量一起省掉了。
+这里有两股力量在配合：`find` 或 `break` 一命中就刹车，这叫**短路**；而把筛选和加分拖到调用 `next()` 时才现算，这叫**惰性求值**。
 
 | 术语 | 到底干了什么 |
 |---|---|
@@ -50,11 +29,50 @@ next → 90，已读 3 项
 | 短路 | `find`、`any` 或 `break` 一旦确定答案就立刻收工 |
 | 循环融合 | 把筛选、转换、累加塞进同一次遍历里，连中间集合都不用建 |
 
-这几件事互相独立、并不绑定。比如一个手写 `for` 循环，既可以立即算完一百万项不短路，同时又完全不分配任何中间集合——具体见后面的[单次循环求和](#在一次循环里求和)。
+如果切到百万项对比模式或基准模式（`blood run --release -- compare` / `blood run --release -- bench`），还能看到一百万条成绩的短路读取次数和四种求和写法的实测耗时。想先体验成品，可以在 `solution/` 里运行：
 
-## 实现迭代器
+```sh
+cd 13-lazy/solution
+blood run
+blood run --release -- compare
+blood run --release -- bench
+```
 
-在终端跑一遍 `blood show std.Iter`，就能看到迭代器协议长啥样：
+看完记得回到 `13-lazy/`，我们从 `starter/` 起步，分 3 步把迭代器和四种求和写法亲手实现出来。
+
+---
+
+## 准备工作：认识目录结构并确认起点
+
+打开 [starter/](starter/) 目录，里面已经放好了五个文件：
+
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson13`、入口 `lesson13.main` 和工具链版本 `0.0.23`。
+- [starter/main.blood](starter/main.blood)：主文件，**已经提前为你保留好了 `Adjusted` 结构体定义和 `main()` 模式分发器（按命令行参数调度 `demo`、`compare`、`bench`）**，留出了 Step 1 和 Step 3 的 `TODO`。
+- [starter/sums.blood](starter/sums.blood)：求和算法对比模块，留出了 Step 2 要实现的四个求和函数骨架：`sum_chain`、`sum_cursor`、`sum_loop`、`sum_fused`。
+- [starter/benchmark.blood](starter/benchmark.blood)：**已经完整保留好的百万项基准框架**（包含预热、轮换顺序、`std.perf` 计时与堆分配统计），你不用重写它。
+- [starter/lazy_tests.blood](starter/lazy_tests.blood)：独立测试文件，包含分步测试（Step 1 测试 `Adjusted` 迭代器行为，Step 2 测试四种求和函数在边界和大周期输入下的一致性）。
+
+此外，章根目录还有 [compare/](compare/) 目录，放着 [Lazy.java](compare/Lazy.java)、[lazy.rs](compare/lazy.rs)、[lazy.mjs](compare/lazy.mjs) 以及四语言对照脚本 [compare/run.sh](compare/run.sh)。
+
+先进入 `starter/`，确认初始环境是通的：
+
+```sh
+cd 13-lazy/starter
+blood check
+blood test --list
+```
+
+你会看到 `ok: check`，以及列出的 `step1` 和 `step2` 分步测试。
+
+> **动手前先跑一次 `blood test --tag step1` 看到红灯是正常的，写完代码再跑变绿才算过关。**
+
+如果中途卡壳，随时可以对照 [solution/](solution/)。
+
+---
+
+## Step 1：在 `main.blood` 为 `Adjusted` 实现 `std.Iter<u64>`
+
+在终端跑一遍 `blood show std.Iter`，就能看到标准库迭代器 trait 的定义：
 
 ```rust
 pub trait std.Iter<T> {
@@ -62,34 +80,19 @@ pub trait std.Iter<T> {
 }
 ```
 
-短短一行签名，正好用上了 Blood 三个很有代表性的写法：
+短短一行签名用上了三个关键点：`mut s` 允许在取值时推进游标；返回 `Option<T>`（我们在[第 10 章](../10-option-result/)系统学过）用 `.Some(value)` 吐出下一项、耗尽时返回 `.None`；`from {}` 是返回值的借用来源约束，表示本例产出的是独立的值 `u64`（写在 trait 声明里，具体 `impl` 时不用重复写）。
 
-1. `mut s` 允许在取值时推进游标，不然每次调 `next()` 都会原地踏步。
-2. 返回 `Option<T>`，用 `.Some(value)` 吐出下一项，走到头就返回 `.None`。
-3. `from {}` 是返回值的借用来源约束，表示本例产出的是独立的值 `u64`（写在 trait 声明里就行，具体 `impl` 时不用重复写）。
+顺便一提：标准库自带的 `std.iter.range(0, 1000000000)` 也是惰性的，只存了“当前走到哪”和“终点在哪”两个数字，但 Blood 0.0.23 目前尚未给它挂上 `.filter { ... }` / `.map { ... }` 链式适配器方法，所以这一步我们直接为 `Adjusted` 实现定制 `next`。
 
-先用标准库现成的范围迭代器练练手（把下面几行扔进 `test` 块里就能跑）：
+### 改哪里
 
-```rust
-let it = std.iter.range(0, 1000000000)
-assert it.next() == .Some(0)
-assert it.next() == .Some(1)
-```
+打开 [starter/main.blood](starter/main.blood)，在保留的 `Adjusted` 结构体下方找到 `// TODO(Step 1)` 位置。
 
-哪怕终点写到十亿，`std.Range` 肚子里也只存了“当前走到哪”和“终点在哪”两个数字，压根不用先造一个十亿元素的 `Vec`（跑 `blood show std.Range` 可以亲眼验证它的字段）。
+### 写什么
 
-不过顺手提醒一句：在 Blood 0.0.23 里，如果你直接给这个 `it` 接上 `.filter { ... }`，编译器会报 `no method .filter on std.Range`。Blood 目前已经搭好了逐项取值的 `Iter` 协议，但像 Rust 那样花样齐全的链式适配器方法还在路上——好在自己实现一个定制 `next` 也非常简单。
-
-### 把筛选和加分写进 next
-
-下面这段代码摘自 [main.blood](main.blood)：
+实现 `std.Iter<u64> for Adjusted`：
 
 ```rust
-priv struct Adjusted {
-    scores: Vec<u64>
-    pos: u64
-}
-
 impl std.Iter<u64> for Adjusted {
     fn next(mut it: Self) -> Option<u64> {
         while it.pos < it.scores.len() {
@@ -102,16 +105,11 @@ impl std.Iter<u64> for Adjusted {
 }
 ```
 
-写这段 `next` 时最容易踩的小坑，是 `it.pos += 1` 放在哪：不管当前分数及不及格，游标都必须往前挪一格；要是手滑只在及格分支里递增，碰到第一个 `55` 就会陷入死循环！
+### 为什么这样写
 
-用的时候就像这样：
-
-```rust
-let it = Adjusted { scores: move scores, pos: 0 }
-while it.next() is .Some(value) {
-    if value >= 90 { break }
-}
-```
+1. **游标递增必须在判断之前**：不管当前分数及不及格，`it.pos += 1` 都必须立刻往前挪一格；要是手滑只在及格分支里递增，碰到第一个 `55` 就会死循环！
+2. **用 `move scores` 零拷贝进场**：`Adjusted` 构造时写 `Adjusted { scores: move scores, pos: 0 }`（[第 11 章](../11-ownership/)学过的 `move` 语义），把原向量所有权直接交给游标，一百万个数字零拷贝进场。当然，原始输入本身占着的内存还在，省下的是派生出来的中间列表空间。
+3. **支持 `while it.next() is .Some(value)` 也支持 `for n in it`**：只要实现了 `std.Iter<u64>`，不仅能手动调用 `it.next()` 拉取并随时 `break`，还能直接用 `for value in it` 遍历（`lazy_tests.blood` 里也测试了这两种用法）。
 
 | 时刻 | 这次扫了谁 | `next()` 返回 | 下次从哪下标接着扫 |
 |---|---|---|---:|
@@ -120,187 +118,170 @@ while it.next() is .Some(value) {
 | 第 2 次 `next()` | 85 | `.Some(90)` | 3 |
 | 要是再调一次 | 90 | `.Some(95)` | 4 |
 
-### 连续跳过两个不及格的分数
+### 怎么验证
 
-来看一个直观的边界测试：第一遍调 `next()` 会一口气跳过 `55` 和 `59`，直接把 `85` 加到 `90` 吐出来；此时一共只看了前三项，最后那个 `100` 压根还没碰：
-
-```rust
-test "skip two failing grades" {
-    let it = Adjusted { scores: [55, 59, 85, 100], pos: 0 }
-    assert it.next() == .Some(90)
-    assert it.pos == 3
-    assert it.next() == .Some(105)
-    assert it.next() == .None
-}
-```
-
-再调一次 `next()`，把 `100` 变成 `105`；再调一次就见底了，老老实实返回 `.None`。
-
-留意这里用了 `move scores` 把原向量直接交给了游标，一百万个数字零拷贝进场。当然，原始输入本身占着的内存还在，我们省下的是派生出来的那些中间列表空间；要是连输入本身都希望现用现算，就像 `std.Range` 那样只保存游标状态即可。
-
-## 用 JavaScript 的 yield 暂停计算
-
-把刚才的 Blood 迭代器翻译成 JavaScript 的生成器，感受一下两者的渊源（这里省去计数代码）：
-
-```javascript
-function* adjusted(scores) {
-  for (const score of scores) {
-    if (score >= 60) yield score + 5;
-  }
-}
-
-const it = adjusted([55, 60, 85, 90, 100]);
-console.log(it.next()); // { value: 65, done: false }
-console.log(it.next()); // { value: 90, done: false }
-```
-
-调用 `adjusted(...)` 时函数体一行都没跑，只是拿到一个生成器对象；第一次 `next()` 跑起来，跳过 `55`，一遇到 `yield 65` 就原地暂停；第二次 `next()` 直接从暂停的地方接着往下跑，不会重头来过。
-
-| JavaScript 生成器 | 这一章的 Blood 迭代器 |
-|---|---|
-| `function*` 和生成器对象 | `struct Adjusted` 配合 `impl std.Iter<u64>` |
-| 运行时替你保存暂停位置和局部变量 | 自己在结构体里记下 `pos` 和输入 |
-| `yield value` 交出值并暂停 | 更新游标，然后从 `next` 返回 `.Some(value)` |
-| 耗尽后返回 `done: true` | 耗尽后返回 `.None` |
-
-一句话总结它们的关系：**迭代器约定“调用方怎么要下一项”，生成器则是让“实现方用顺序代码写暂停和恢复”的语法糖。**（Blood 0.0.23 目前还没有 JavaScript 这种 `yield` 生成器语法，所以自己维护 `pos` 就行。）
-
-顺带留心一个细节：在 JavaScript 里如果你是手动调 `it.next()` 取了两次，还能接着取第三次；但如果用了 `for...of` 配 `break` 提前跳出，循环会自动触发生成器的 `return()` 把它关掉。想从头再来一遍，重新调一次生成器函数就行。
-
-## 四种语言的写法
-
-下面四门语言都在干同一件事：找出加分后第一个达到 90 的成绩（完整对照源码里还顺手记录了原始数据的读取次数）。
-
-### Blood · 用 next 拉取
-
-```rust
-let it = Adjusted { scores: move scores, pos: 0 }
-while it.next() is .Some(value) {
-    if value >= 90 { break }
-}
-```
-
-`Adjusted` 把筛选和加分包圆了；除了 `while`，也可以直接写 `for value in it`（[测试文件](lazy_tests.blood)里有示范）。当然，如果全程序只有这一处短路查找，其实直接写个普通 `for` 循环加 `break` 往往更短。
-
-### Rust · Iterator 适配器
-
-```rust
-let first = scores.iter().copied()
-    .filter(|&x| x >= 60)
-    .map(|x| x + 5)
-    .find(|&x| x >= 90);
-```
-
-Rust 里的 `filter` 和 `map` 都只是搭好惰性管道，直到 `find` 上场才逐项拉数据；`copied()` 把可复制的数字取出来。只要别在半路插一个 `collect::<Vec<_>>()`，后面的元素就都不会白算。对照源码里加了 `inspect` 来数原始输入到底看了几次。
-
-### Java · 顺序 IntStream
-
-```java
-var first = Arrays.stream(scores)
-    .filter(x -> x >= 60)
-    .map(x -> x + 5)
-    .filter(x -> x >= 90)
-    .findFirst();
-```
-
-`findFirst()` 一声令下，顺序流才开始往前拉，返回 `OptionalInt`。这条流里没有 `sorted` 之类需要攒齐全局的操作，所以也能及时刹车；反过来要是先 `.toArray()` 再找，就又退化成全量计算了。另外，流用完一次就废了，想再查得重新开一条。
-
-### JavaScript · Array 和 Generator 都试一次
-
-```javascript
-const first = scores.filter(x => x >= 60)
-                    .map(x => x + 5)
-                    .find(x => x >= 90);
-
-for (const x of adjusted(scores)) {
-  if (x >= 90) break;
-}
-```
-
-对比特别鲜明：上面看似优雅的 `Array.filter().map().find()` 其实一路建了两个中间数组；下面自己写的生成器才能在吐出第二个结果后立马停住。所以光看方法名是不是叫 `map` 或 `filter`，根本猜不出它惰不惰性，还得看背后的 API 设计。
-
-### 四版一起跑
-
-[Blood](main.blood) · [Rust](compare/lazy.rs) · [Java](compare/Lazy.java) · [JavaScript](compare/lazy.mjs)
+在 `13-lazy/starter` 目录下运行第 1 步的测试：
 
 ```sh
-./compare/run.sh
+blood test --tag step1
 ```
 
-跑这个脚本需要 JDK 17+、Rust 2021 工具链以及 Node.js（本机用 Node 24 验过）。它会在临时目录把四版都跑起来并逐行比对结果；只想单看 Blood 的输出，跑 `blood run --release -- compare` 就行。
+预期 `step1` 下的所有测试全部通过（验证跳过不及格分数后正确推进 `pos`、耗尽后持续返回 `.None`，以及 `for n in it` 正常累加）。
 
-四版程序都会做两轮核对：先拿 5 条小数据对比立即求值与按需读取，再拉一百万条数据核对首次命中位置和总分：
+---
+
+## Step 2：在 `sums.blood` 实现四种求和写法
+
+把题目换成“所有及格分数加 5 后的总和是多少”。这次没法短路，一百万项都得看；不过既然最后只要一个数字，实在没必要在半路造出占地方的中间向量。我们在 `sums.blood` 里把四种写法全部实现出来，好在下一步用 `bench` 同台比较。
+
+### 改哪里
+
+打开 [starter/sums.blood](starter/sums.blood)，找到带 `// TODO(Step 2)` 注释的四个函数：`sum_chain`、`sum_cursor`、`sum_loop`、`sum_fused`。
+
+### 写什么
+
+补全这四个函数：
+
+```rust
+// 题目：将所有及格分数加 5，求和。输入为 0 到 100 的整数。
+priv fn sum_chain(scores: Vec<u64>) -> u64 {
+    let passed = scores.filter { x => x >= 60 }
+    let adjusted = passed.map { x => x + 5 }
+    adjusted.fold(0, { acc, x => acc + x })
+}
+
+priv fn sum_cursor(mut it: Adjusted) -> u64 {
+    it.pos = 0
+    let total: u64 = 0
+    while it.next() is .Some(value) { total += value }
+    total
+}
+
+priv fn sum_loop(scores: Vec<u64>) -> u64 {
+    let total: u64 = 0
+    for x in scores {
+        if x >= 60 { total += x + 5 }
+    }
+    total
+}
+
+priv fn sum_fused(scores: Vec<u64>) -> u64 {
+    std.iter.filter_map_fold<u64, u64, u64>(
+        scores.view_of(), 0,
+        { x => x >= 60 },
+        { x => x + 5 },
+        { move acc, move x => acc + x },
+    )
+}
+```
+
+### 为什么这样写
+
+1. **写法 A（`sum_chain` · 先存再算）**：`filter` 扫一百万项造出 `passed`，`map` 扫四十万项造出 `adjusted`，最后 `fold` 从 `0` 起步累加。除非后续真要复用这两份列表，否则会平白申请两笔大内存。
+2. **写法 B（`sum_cursor` · 让游标逐项产出）**：复用 Step 1 写好的 `Adjusted`，吐一个加一个，零额外向量分配。注意开头必须写 `it.pos = 0` 重置游标，这样基准测试里每一轮才会从头扫到尾（`compare_million` 里也会利用这一点继续算全量总和）。
+3. **写法 C（`sum_loop` · 循环融合）**：把 `filter`、`map`、`fold` 揉进同一个 `for` 循环里——不建中间向量，也不用写迭代器结构体，简单直白往往最稳妥。
+4. **写法 D（`sum_fused` · 标准库融合函数）**：`std.iter.filter_map_fold` 的三个类型参数依次是输入元素、转换后元素、累加器。`scores.view_of()` 借来只读切片，三个闭包完成过滤、加分、累加，同样只遍历一遍。小提醒：用 `blood show std.iter.filter_map_fold` 能看到 0.0.23 源码注释里标了它是临时保留函数，写业务代码时如果担心以后版本变动，手写写法 C 更踏实。
+
+### 怎么验证
+
+运行第 2 步的测试：
+
+```sh
+blood test --tag step2
+```
+
+预期 `step2` 下的全部测试通过（覆盖空输入、全不及格、不封顶加分，以及一个 0..99 周期求和等于 `3380` 的校验）。
+
+---
+
+## Step 3：在 `main.blood` 实现 `demo` 和 `compare_million`
+
+### 改哪里
+
+打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 3)` 注释的 `demo` 和 `compare_million` 函数（`main()` 调度器已经帮你写好）。
+
+### 写什么
+
+补全 `demo` 和 `compare_million`：
+
+```rust
+priv fn demo() needs { std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
+    let scores: Vec<u64> = [55, 60, 85, 90, 100]
+
+    let reads: u64 = 0
+    let passed = scores.filter { x =>
+        reads += 1
+        x >= 60
+    }
+    let adjusted = passed.map { x => x + 5 }
+    let eager = adjusted.find { x => x >= 90 }
+    std.sys.Stdio.write_out("立即求值：读了 $reads 项，首个达标值 ${eager.get()?}\n")?
+
+    let it = Adjusted { scores: move scores, pos: 0 }
+    std.sys.Stdio.write_out("创建迭代器：读了 ${it.pos} 项\n")?
+    while it.next() is .Some(value) {
+        std.sys.Stdio.write_out("next → $value，已读 ${it.pos} 项\n")?
+        if value >= 90 { break }
+    }
+}
+```
+
+以及 `compare_million`：
+
+```rust
+// 四种语言用相同的输入核对短路位置与全量求和。此处不计时。
+priv fn compare_million() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let it = Adjusted { scores: million(), pos: 0 }
+    while it.next() is .Some(value) {
+        if value >= 90 { break }
+    }
+    let reads = it.pos
+    let total = sum_cursor(mut it)
+    assert reads == 86 && total == 33800000
+    std.sys.Stdio.write_out("百万项：首次达标读了 $reads 项，全量求和 $total\n")?
+}
+```
+
+### 为什么这样写
+
+1. **为什么统计“读了几项”看的是原始分数个数**：在 `demo` 的立即求值路线里，虽然 `find` 只看了 2 个加分后的元素就返回了 `.Some(90)`，但前面 `filter` 早已把 5 个原始分数全部读过一遍（`reads == 5`）；而换成 `Adjusted` 后，创建时 `it.pos == 0`，调第 1 次 `next()` 读了 `55` 和 `60`（`it.pos == 2`），调第 2 次 `next()` 读到 `85` 变成 `90`（`it.pos == 3`）就 `break` 停住了。
+2. **为什么百万项首次达标恰好读了 86 项**：`million()` 把 `0` 到 `99` 循环一万遍；原始值 `85` 加 `5` 正好等于 `90`，从 `0` 数到 `85` 不多不少正好 `86` 个！单找第一个达标者，直接跳过了后面 999,914 项；可随后调用 `sum_cursor(mut it)` 算总分，就会把 `pos` 重置为 `0` 并算出全量总和 `33800000`。
+
+### 怎么验证
+
+依次运行默认模式和对比模式：
+
+```sh
+blood check
+blood run
+blood run --release -- compare
+```
+
+预期分别看到 5 项演示输出以及：
 
 ```text
 百万项：首次达标读了 86 项，全量求和 33800000
 ```
 
-为啥刚好是 86 项？因为这一百万个数就是 `0` 到 `99` 循环一万遍：原始值 `85` 加 `5` 正好等于 `90`，从 `0` 数到 `85` 不多不少正好 `86` 个！单找第一个达标者，直接跳过了后面 999,914 项；可如果要算总分，后面一个也跑不掉。
-
-## 在一次循环里求和
-
-把题目换成“所有及格分数加 5 后的总和是多少”。这次没法短路，一百万项都得看；不过既然最后只要一个数字，实在没必要在半路造出两个占地方的向量。我们对比四种写法：
-
-### 写法 A · 先存再算
-
-```rust
-let passed = scores.filter { x => x >= 60 }
-let adjusted = passed.map { x => x + 5 }
-let total = adjusted.fold(0, { acc, x => acc + x })
-```
-
-`fold` 从 `0` 起步把所有新分数累加起来。`filter` 扫一百万项，`map` 和 `fold` 各处理四十万项，还造了两份新列表——除非后面真要用上这两份列表，否则纯属浪费。
-
-### 写法 B · 让游标逐项产出
-
-```rust
-let total: u64 = 0
-while it.next() is .Some(value) { total += value }
-```
-
-直接复用前面的 `Adjusted`，吐一个加一个。在基准测试 `sum_cursor` 里，每次算之前会把 `it.pos` 重置回 `0`，保证每一轮都从头扫到尾。
-
-### 写法 C · 把三个操作放进一个 for
-
-```rust
-let total: u64 = 0
-for x in scores {
-    if x >= 60 { total += x + 5 }
-}
-```
-
-一眼就能看清 `filter`、`map`、`fold` 的影子，只是把判断、加分和累加揉进了同一个循环里——这就是所谓的**循环融合**。不建中间向量，也不用专门去写迭代器结构体，简单粗暴往往最香。
-
-### 写法 D · 标准库的融合函数
-
-```rust
-let total = std.iter.filter_map_fold<u64, u64, u64>(
-    scores.view_of(), 0,
-    { x => x >= 60 },
-    { x => x + 5 },
-    { move acc, move x => acc + x },
-)
-```
-
-三个类型参数按顺序分别是：输入元素、转换后元素、累加器。`view_of()` 借来原向量的只读切片，三个闭包负责过滤、转换、累加，内部同样只遍历一遍。
-
-小提醒：翻开 `blood show std.iter.filter_map_fold` 能看到，0.0.23 的源码注释里标了这个函数是临时保留的。拿它理解原理很棒，但写业务代码如果担心以后版本变动，写法 C 的手写循环反而更踏实。
+---
 
 ## 百万条成绩的耗时和内存
+
+现在在 `13-lazy/starter` 里运行自带的基准模式，对照 [sums.blood](starter/sums.blood) 和 [benchmark.blood](starter/benchmark.blood) 观察实测数据：
 
 ```sh
 blood run --release -- bench
 ```
 
-`bench` 是本章程序自带的基准模式，对照着[四种实现](sums.blood)和[测量代码](benchmark.blood)一起看会很过瘾。**多语言脚本只用来核对结果一致，下面跑分对比的是同一版 Blood 下的四种写法**——用同一把堆分配尺子来量，才不会把 JVM、V8 和原生程序的内存账混成一锅粥。
+**注意**：跨语言脚本只用来核对结果一致，这里对比的是同一版 Blood 下的四种写法——用同一把堆分配尺子来量，才不会把 JVM、V8 和原生程序的内存账混成一锅粥。
 
 ### 先心算一遍标准答案
 
-每 100 项里有 `60` 到 `99` 这 40 项及格，加 5 分后变成 `65` 到 `104`，一组总和是 `(65 + 104) × 40 ÷ 2 = 3380`。乘以一万组，标准答案稳稳是 **33,800,000**。每次跑完都会校验总和，不让任何优化漏算一分钱。
+每 100 项里有 `60` 到 `99` 这 40 项及格，加 5 分后变成 `65` 到 `104`，一组总和是 `(65 + 104) × 40 ÷ 2 = 3380`。乘以一万组，标准答案稳稳是 **33,800,000**。每次跑完 `measure` 都会校验总和，不让任何优化漏算一分钱。
 
-### 本机实测
+### 本机实测参考
 
-测试环境：macOS 15.7.4、arm64、Blood 0.0.23。对同一个 Release 编译产物连续跑三次，下表耗时都是当次 20 轮测量的中位数（换算成毫秒保留三位小数）；分配列统计的是**每次完整求和**多出来的堆分配。
+测试环境：macOS 15.7.4、arm64、Blood 0.0.23。对同一个 Release 编译产物连续跑三次，下表耗时都是当次 20 轮测量的中位数（换算成毫秒保留三位小数）；分配列统计的是**每次完整求和**多出来的堆分配：
 
 | 实现 | 第一次 ms | 第二次 ms | 第三次 ms | 堆分配次数 | 累计分配字节 |
 |---|---:|---:|---:|---:|---:|
@@ -313,7 +294,7 @@ blood run --release -- bench
 
 ### 为什么是约 11.2 MB，而不是 6.4 MB？
 
-奇怪，明明只有 40 万项及格，按每个 `u64` 占 8 字节算，两个向量加起来不该是 6.4 MB 吗？翻一下 `blood show std.Vec.filter std.Vec.map` 就真相大白了：`Vec.filter` 刚起步时根本不知道最后能筛出几项，在 0.0.23 里直接按**原输入长度**预留了容量！
+明明只有 40 万项及格，按每个 `u64` 占 8 字节算，两个向量加起来不该是 6.4 MB 吗？翻一下 `blood show std.Vec.filter std.Vec.map` 就真相大白了：`Vec.filter` 刚起步时根本不知道最后能筛出几项，在 0.0.23 里直接按**原输入长度**预留了容量！
 
 | 向量 | 实际装进去的元素 | 按预留容量算出来的字节数 |
 |---|---:|---:|
@@ -324,13 +305,93 @@ blood run --release -- bench
 
 ### 计时范围与局限
 
-1. 百万条 `Vec<u64>` 在计时开始前就造好了，四种方案共用同一份输入。输入本身约占 8 MB，不记在新增分配里——所以表里的 `0 字节` 指的是“不额外申请”，别误会成整个程序不占内存。
-2. 每个方案先预热 4 轮、正式测 20 轮，每轮还会轮换出场顺序避免冷热不均；结果丢进 `black_box()` 防止被编译器优化掉，计完时再核对总和。
+1. 百万条 `Vec<u64>` 在计时开始前就造好了，四种方案共用同一份输入。输入本身约占 8 MB，不记在新增分配里——表里的 `0 字节` 指的是“不额外申请”，不是整个程序不占内存。
+2. 每个方案先预热 4 轮、正式测 20 轮，每轮轮换出场顺序避免冷热不均；结果丢进 `black_box()` 防止被编译器优化掉，计完时再核对总和。
 3. 计时用的是 `std.perf.now_ns()`，中位数除以一百万转成毫秒，编译、造数据、排序和打印都不算在内。
-4. `heap_allocs()` 和 `heap_bytes()` 算的是当前线程调用前后的累计增量（哪怕中途释放了也算），所以不能拿它当成进程峰值内存或操作系统驻留集大小。
+4. `heap_allocs()` 和 `heap_bytes()` 算的是当前线程调用前后的累计增量（哪怕中途释放了也算），不能拿它当成进程峰值内存或操作系统驻留集大小。
 5. 固定周期的测试数据最适合复现实验；放到真实业务里时，把 `million()` 换成你自己的数据就行（别忘了同步改掉总和断言和首次命中位置）。
 
-## 常见写法速查
+---
+
+## 最终验收
+
+在 `13-lazy/starter` 目录下跑完所有门禁检查：
+
+```sh
+blood test
+blood check
+blood lint main.blood
+blood lint sums.blood
+blood lint benchmark.blood
+blood lint lazy_tests.blood
+blood build
+```
+
+所有测试通过、四个 `.blood` 文件 lint 和构建全绿之后，回到 `13-lazy/` 对比 `starter/` 与 `solution/`：
+
+```sh
+cd ..
+diff -ru starter solution
+```
+
+---
+
+## Java、Rust 和 JavaScript 对照
+
+在 `13-lazy/` 章根目录运行 [compare/run.sh](compare/run.sh)（需要 JDK 17+、Rust 2021+ 和 Node.js），它会把四版程序一起跑起来并逐行比对输出：
+
+```sh
+# 用参考答案 solution/ 与 Java、Rust、JavaScript 对照
+./compare/run.sh
+
+# 用你自己写好的 starter/ 代码与 Java、Rust、JavaScript 对照
+./compare/run.sh starter
+```
+
+来看看四门语言在查找“加分后第一个达到 90 的成绩”以及 JavaScript `function*` 生成器上的核心差异：
+
+1. **Rust · `Iterator` 适配器**：
+   ```rust
+   let first = scores.iter().copied()
+       .filter(|&x| x >= 60)
+       .map(|x| x + 5)
+       .find(|&x| x >= 90);
+   ```
+   `filter` 和 `map` 都只是搭好惰性管道，直到 `find` 上场才逐项拉数据；只要别在半路插一个 `collect::<Vec<_>>()`，后面的元素就不会白算。
+2. **Java · 顺序 `IntStream`**：
+   ```java
+   var first = Arrays.stream(scores)
+       .filter(x -> x >= 60)
+       .map(x -> x + 5)
+       .filter(x -> x >= 90)
+       .findFirst();
+   ```
+   `findFirst()` 一声令下，顺序流才往前拉，没有 `sorted` 这类全局屏障操作就能及时刹车（若先 `.toArray()` 就退化成全量计算了）；流用完一次就作废。
+3. **JavaScript · `Array` 方法 vs `function*` 生成器**：
+   ```javascript
+   // 立即求值：一路建了两个中间数组
+   const first = scores.filter(x => x >= 60)
+                       .map(x => x + 5)
+                       .find(x => x >= 90);
+
+   // 惰性生成器：遇到 yield 暂停，break 时触发 return() 停止
+   function* adjusted(scores) {
+     for (const score of scores) {
+       if (score >= 60) yield score + 5;
+     }
+   }
+   ```
+
+| JavaScript 生成器 | 这一章的 Blood 迭代器 |
+|---|---|
+| `function*` 和生成器对象 | `struct Adjusted` 配合 `impl std.Iter<u64>` |
+| 运行时替你保存暂停位置和局部变量 | 自己在结构体里记下 `pos` 和输入 |
+| `yield value` 交出值并暂停 | 更新游标，然后从 `next` 返回 `.Some(value)` |
+| 耗尽后返回 `done: true` | 耗尽后返回 `.None` |
+
+一句话总结：**迭代器约定“调用方怎么要下一项”，生成器则是让“实现方用顺序代码写暂停和恢复”的语法糖。**（Blood 0.0.23 目前还没有 `yield` 语法，所以自己维护 `pos` 就行。）
+
+### 常见写法速查
 
 | 你的目标 | 顺手优先选什么 |
 |---|---|
@@ -339,11 +400,13 @@ blood run --release -- bench
 | 汇总成单个数字或结果 | 一个干脆的 `for` 循环 |
 | 多个调用方要按自己节奏拉数据、需要暂停恢复 | 自己存游标状态，实现 `std.Iter` |
 
-## 源码和练习
+---
 
-[Blood 示例](main.blood) · [四种求和写法](sums.blood) · [百万条基准](benchmark.blood) · [七个测试](lazy_tests.blood)
+## 课后挑战
 
-1. **只改停止条件**：把 `demo` 里两处达标线从 `90` 改成 `105`，再跑 `blood run`。这回两条路线都得看满 5 项——想一想，在这种情况下按需读取还帮你省下了什么？
-2. **自己当一次生成器**：在 JavaScript 里手动调用四次 `it.next()`，应该依次吐出 `65`、`90`、`95`、`105`，第五次时确认 `done` 变成 `true`；然后再去 Blood 测试文件里补一条对应的耗尽测试。
-3. **零中间分配的查找**：写一个单次循环的 `first_adjusted`，返回 `Option<u64>`。测试输入 `[55, 60, 85, 100]` 应得 `.Some(90)`，输入 `[55, 60]` 应得 `.None`。
-4. **换一换数据分布**：把 `million()` 生成每组分数的顺序颠倒一下，改成从 `99` 倒数到 `0`。总和依然不变，但第一项就会直接命中！把 `compare_million` 的预期读取次数改成 `1`，分别用 `blood run --release -- compare` 和 `blood run --release -- bench` 看看短路位置和全量耗时有什么变化。（如果要跑跨语言脚本，记得把另三门语言的输入也同步倒过来。）
+做完主流程后，继续在 `starter/` 里挑战下面四个练习：
+
+1. **只改停止条件**：把 `starter/main.blood` 里 `demo` 的两处达标线从 `90` 改成 `105`，再跑 `blood run`。这回两条路线都得看满 5 项——想一想，在这种情况下按需读取还帮你省下了什么？
+2. **自己当一次生成器**：用 Node 跑一段脚本对 `adjusted([55, 60, 85, 90, 100])` 手动调用四次 `it.next()`，确认依次吐出 `65`、`90`、`95`、`105` 且第五次 `done` 为 `true`；然后再去 `starter/lazy_tests.blood` 核对并补充对应的耗尽测试。
+3. **零中间分配的查找**：在 `starter/sums.blood` 或 `starter/main.blood` 写一个单次循环的 `first_adjusted(scores: Vec<u64>) -> Option<u64>`，在 `lazy_tests.blood` 测试输入 `[55, 60, 85, 100]` 应得 `.Some(90)`、输入 `[55, 60]` 应得 `.None`，跑 `blood test` 验证。
+4. **换一换数据分布**：把 `benchmark.blood` 里 `million()` 生成每组分数的顺序颠倒一下，改成 `99 - (i % 100)`（从 `99` 倒数到 `0`）。总和依然不变，但第一项就会直接命中！把 `compare_million` 的预期读取次数改成 `1`，分别跑 `blood run --release -- compare` 和 `blood run --release -- bench` 看看短路位置和全量耗时有什么变化。（如果要跑 `./compare/run.sh starter`，记得同步改对应三门语言的输入。）

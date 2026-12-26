@@ -1,0 +1,67 @@
+namespace lesson09
+
+priv layer Catalog.Fixture: Catalog {
+    fn price() -> u64 { 5000 }
+}
+
+// 进阶：在上一层运费的基础上加 200 分，不复制满额规则。
+priv layer Shipping.Express: Shipping needs { Shipping } {
+    fn fee(subtotal: u64) -> u64 { Shipping.fee(subtotal) + 200 }
+}
+
+@tag("step1")
+test "standard shipping changes at the exact threshold" {
+    provide { Shipping.Standard } {
+        assert Shipping.fee(9999) == 600
+        assert Shipping.fee(10000) == 0
+    }
+}
+
+@tag("step1")
+test "store price and free shipping layers" {
+    provide { Catalog.Store } {
+        assert Catalog.price() == 4000
+    }
+    provide { Shipping.Free } {
+        assert Shipping.fee(5000) == 0
+    }
+}
+
+@tag("step2")
+test "subtotal only needs a catalog" {
+    provide { Catalog.Fixture } {
+        assert subtotal(2) == 10000
+    }
+}
+
+@tag("step2")
+test "swap only the catalog to hit the threshold" {
+    provide { Catalog.Fixture, Shipping.Standard } {
+        assert total(2) == 10000
+    }
+}
+
+@tag("step2")
+test "one checkout function supports both shipping policies" {
+    provide { Store } {
+        assert total(2) == 8600
+    }
+    provide { Catalog.Store, Shipping.Free } {
+        assert total(2) == 8000
+    }
+}
+
+@tag("step2")
+test "express wraps the existing shipping rule" {
+    provide { Store, Shipping.Express } {
+        assert total(2) == 8800
+        assert total(3) == 12200
+    }
+}
+
+@tag("step2")
+test "receipt formats quantity and total" {
+    provide { Store } {
+        assert receipt(2) == "共 2 本，实付 8600 分"
+    }
+}

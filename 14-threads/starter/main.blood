@@ -1,0 +1,23 @@
+namespace lesson14
+
+// TODO(Step 3): 等待将 21 翻倍的线程，再输出一批成绩的并行结果。
+priv fn demo() needs { std.sys.Threads, std.sys.Stdio } fails { std.sys.IoError } {}
+
+// TODO(Step 3): 用 Threads.Denied 处理百万项，验证四批都回退且总和正确。
+priv fn denied() needs { std.sys.Stdio } fails { std.sys.IoError } {}
+
+// TODO(Step 3): 分别用 1、2、4、8 个线程处理百万项，核对并输出总和。
+priv fn compare() needs { std.sys.Threads, std.sys.Stdio } fails { std.sys.IoError } {}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Threads, std.sys.Stdio } fails { std.sys.IoError } {
+    let mode = std.sys.Env.arg(0) ?? "demo"
+    if mode == "demo" { demo()? }
+    else if mode == "denied" { denied()? }
+    else if mode == "compare" { compare()? }
+    else if mode == "bench" { benchmark()? }
+    else {
+        std.sys.Stdio.eprintln("blood run -- [demo|denied|compare|bench]")
+        return 2
+    }
+    0
+}

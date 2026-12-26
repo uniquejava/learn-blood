@@ -1,0 +1,19 @@
+namespace lesson10
+
+@derive(Copy, Eq)
+priv enum PortError { Invalid, OutOfRange }
+
+// TODO(Step 1): 用 ? 传播缺失值，仅去掉首尾空白。
+priv fn normalize(move raw: Option<str>) -> Option<str> { .None }
+
+// TODO(Step 2): 解析无符号整数，区分格式错误与溢出或超出 1 至 65535 的值。
+priv fn parse_port(text: str) -> u64 fails { PortError } { fail .Invalid }
+
+// TODO(Step 3): 规范化后仅在缺失时使用 8080，再解析端口。
+priv fn configured_port(move raw: Option<str>) -> u64 fails { PortError } { fail .Invalid }
+
+// TODO(Step 3): 用 try 捕获失败，成功时拼出 http://localhost:端口。
+priv fn endpoint(move raw: Option<str>) -> Result<str, PortError> { .Err(.Invalid) }
+
+// TODO(Step 4): 读取第一个参数，输出地址或错误，失败时返回 1。
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } { 0 }

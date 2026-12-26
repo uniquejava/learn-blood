@@ -12,7 +12,7 @@ check_pair() (
     expected=$2
     dir="$tmp/$topic"
     mkdir "$dir"
-    cp "$root/package.blood" "$dir/"
+    cp "$root/solution/package.blood" "$dir/"
     cd "$dir"
     printf '\n== %s · 预期 %s ==\n' "$topic" "$expected"
     cp "$root/labs/$topic.bad" main.blood

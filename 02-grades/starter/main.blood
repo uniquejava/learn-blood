@@ -1,0 +1,43 @@
+namespace lesson02
+
+priv struct Student { name: str, score: u64 }
+
+priv fn average(classroom: Vec<Student>) -> Option<u64> {
+    // TODO(Step 1): 空班级返回 .None，否则用总分除以人数并返回 .Some。
+    .None
+}
+
+priv fn index_scores(classroom: Vec<Student>) -> Map<str, u64> {
+    // TODO(Step 2): 按姓名依次插入成绩，同名时保留最后一次的分数。
+    Map.new()
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    // TODO(Step 3): 创建示例班级，打印取整后的平均分和小夏的成绩。
+}
+
+@tag("step1")
+test "empty classroom has no average" {
+    assert average([]) == .None
+}
+
+@tag("step1")
+test "average divides total by student count" {
+    let students: Vec<Student> = [Student { name: "小林", score: 85 }, Student { name: "小夏", score: 90 }]
+    assert average(students) == .Some(87)
+}
+
+@tag("step2")
+test "zero is a grade, missing is not" {
+    let students: Vec<Student> = [Student { name: "A", score: 0 }, Student { name: "B", score: 99 }]
+    assert average(students) == .Some(49)
+    let scores = index_scores(students)
+    assert scores.get_cloned("A") == .Some(0)
+    assert scores.get_cloned("C") == .None
+}
+
+@tag("step2")
+test "later student with same name overwrites earlier score" {
+    let scores = index_scores([Student { name: "小夏", score: 85 }, Student { name: "小夏", score: 90 }])
+    assert scores.get_cloned("小夏") == .Some(90)
+}

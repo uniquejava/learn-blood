@@ -1,0 +1,35 @@
+namespace lesson08
+
+priv fn download() -> u64 needs { http.Client, std.sys.Fs } fails { std.sys.IoError } {
+    // TODO(Step 1): 用 execute_all 并发请求 /books/1 和 /books/2，将成功响应按编号写入 book-1.json 和 book-2.json，返回保存数。
+    0
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    // TODO(Step 2): 提供 Host、PoolTasks、DnsLookup 和 Client.Reactor，打印保存数。全部成功返回 0，否则返回 1。
+    0
+}
+
+@tag("step1")
+test "downloads both books when both succeed" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        let first = r#"{"id":1,"title":"Blood"}"#
+        let second = r#"{"id":2,"title":"Java"}"#
+        http.ClientStubCtrl.on_get("/books/1", 200, first)
+        http.ClientStubCtrl.on_get("/books/2", 200, second)
+        assert download()? == 2
+        assert std.sys.Fs.read_text("book-1.json")? == first
+        assert std.sys.Fs.read_text("book-2.json")? == second
+    }
+}
+
+@tag("step1")
+test "one failed request does not discard the other" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/books/1", 503, "busy")
+        http.ClientStubCtrl.on_get("/books/2", 200, "{}")
+        assert download()? == 1
+        assert !std.sys.Fs.exists("book-1.json")?
+        assert std.sys.Fs.read_text("book-2.json")? == "{}"
+    }
+}

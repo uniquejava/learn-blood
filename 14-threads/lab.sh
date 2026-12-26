@@ -8,7 +8,7 @@ trap 'exit 1' HUP INT TERM
 check_pair() {
     printf '\n== %s · 预期 %s ==\n' "$1" "$2"
     mkdir "$tmp/$1"
-    cp package.blood "$tmp/$1/"
+    cp solution/package.blood "$tmp/$1/"
     cp "labs/$1.bad" "$tmp/$1/main.blood"
     if (cd "$tmp/$1" && blood check --no-color) >"$tmp/log" 2>&1; then
         echo "错误版意外通过" >&2

@@ -1,0 +1,21 @@
+namespace lesson11
+
+// 只包含可直接复制的分数。姓名单独由 Student 持有。
+@derive(Copy)
+priv struct Grade { points: u64 }
+priv struct Student { name: str, grade: Grade }
+
+// TODO(Step 1): 返回借用自学生的完整姓名视图。
+priv fn name_of(student: Student) -> view str { student.name[0..0] }
+
+// TODO(Step 1): 克隆新姓名后写入学生。
+priv fn rename(mut student: Student, new_name: str) {}
+
+// TODO(Step 2): 借用名单，克隆姓名作键，复制成绩作值。
+priv fn index_scores(students: Vec<Student>) -> Map<str, Grade> { Map.new() }
+
+// TODO(Step 2): 消耗名单，将姓名移入索引。
+priv fn into_scores(move students: Vec<Student>) -> Map<str, Grade> { Map.new() }
+
+// TODO(Step 3): 建旧索引，输出姓名后改名，再消耗名单建新索引并查询两者。
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {}

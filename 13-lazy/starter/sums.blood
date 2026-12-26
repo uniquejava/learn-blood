@@ -1,0 +1,14 @@
+namespace lesson13
+
+// 题目：将所有及格分数加 5，求和。输入为 0 到 100 的整数。
+// TODO(Step 2): 依次用 filter、map、fold 筛选及格分、加 5、求和。
+priv fn sum_chain(scores: Vec<u64>) -> u64 { 0 }
+
+// TODO(Step 2): 将 pos 归零，再用 next 累加到耗尽。
+priv fn sum_cursor(mut it: Adjusted) -> u64 { 0 }
+
+// TODO(Step 2): 在一次循环中累加每个及格分加 5 的结果。
+priv fn sum_loop(scores: Vec<u64>) -> u64 { 0 }
+
+// TODO(Step 2): 用 std.iter.filter_map_fold 在切片上完成相同计算。
+priv fn sum_fused(scores: Vec<u64>) -> u64 { 0 }

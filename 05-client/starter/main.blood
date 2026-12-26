@@ -1,0 +1,29 @@
+namespace lesson05
+
+@derive(std.Json)
+priv struct Book { id: u64, title: str }
+
+priv fn fetch(id: u64) -> Book needs { http.Client } fails { http.ClientError } {
+    // TODO(Step 1): 请求 http://127.0.0.1:18766/books/$id，设置 5 秒超时，检查状态后解码 Book。
+    Book { id: 0, title: "" }
+}
+
+pub fn main() fails { http.ClientError, std.sys.IoError } {
+    // TODO(Step 2): 默认用 Stub，传入 live 时改用 ClientFetch，获取并打印 1 号书。
+}
+
+@tag("step1")
+test "decodes the response" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/books/2", 200, r#"{"id":2,"title":"Java"}"#)
+        assert fetch(2)?.title == "Java"
+    }
+}
+
+@tag("step1")
+test "rejects a non-success status even with valid JSON" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/books/9", 404, r#"{"id":9,"title":"Missing"}"#)
+        assert (try fetch(9)).is_err()
+    }
+}

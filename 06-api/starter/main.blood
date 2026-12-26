@@ -1,0 +1,54 @@
+namespace lesson06
+
+@derive(std.Json)
+pub struct Book { id: u64, title: str }
+
+@derive(http.Api)
+pub service Books {
+    @http.get(path: "/books")
+    fn list() -> Vec<Book>
+
+    @http.get(path: "/books/{id}")
+    fn get(id: u64) -> Book fails { std.NotFound }
+}
+
+priv fn catalog() -> Vec<Book> {
+    // TODO(Step 1): 按顺序返回 1 号 Blood 和 2 号 Java。
+    []
+}
+
+priv layer Shelf: Books {
+    fn list() -> Vec<Book> {
+        // TODO(Step 2): 返回 catalog() 中的全部图书。
+        []
+    }
+
+    fn get(id: u64) -> Book fails { std.NotFound } {
+        // TODO(Step 2): 按 id 查找并克隆匹配的书，找不到时返回 NotFound。
+        fail std.NotFound {}
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    // TODO(Step 3): 提供 Host、Shelf 和 Books.Http.App，在 18766 端口启动服务。
+}
+
+@tag("step1")
+test "catalog contains two starter books" {
+    let books = catalog()
+    assert books.len() == 2
+    assert books[0].id == 1
+    assert books[0].title == "Blood"
+    assert books[1].id == 2
+    assert books[1].title == "Java"
+}
+
+@tag("step2")
+test "read the catalog via loopback" {
+    provide { Shelf, Books.Http.App, http.Call.Loopback } {
+        let api = Books.Http.Client { base: "http://local" }
+        assert api.list()?.len() == 2
+        assert api.get(1)?.title == "Blood"
+        assert (try api.get(99)).is_err()
+    }
+}

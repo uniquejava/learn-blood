@@ -1,0 +1,17 @@
+namespace lesson14
+
+// 第 13 章的同一道题。块与块之间没有共享的计数器。
+// TODO(Step 1): 只累加至少 60 分的成绩，每项先加 5。
+@inline(never)
+priv fn sum(scores: Vec<u64>) -> u64 { 0 }
+
+// 直接生成各块，拼起来仍是 0, 1, ..., 99, 0, ...。
+// 不能整除时，把多出的成绩依次分给前几块。
+// TODO(Step 1): 按 workers 均分 n 项，保留空块并按全局位置生成成绩。
+priv fn batches(n: u64, workers: u64) -> Vec<Vec<u64>> { [] }
+
+@derive(Copy)
+priv struct Report { total: u64, fallback: u64 }
+
+// TODO(Step 2): 将每块移交线程，失败时就地计算并计数，最后逐个 join 汇总。
+priv fn parallel(move chunks: Vec<Vec<u64>>) -> Report needs { std.sys.Threads } { Report { total: 0, fallback: 0 } }

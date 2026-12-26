@@ -1,46 +1,32 @@
 # 10 · 给命令行端口设默认值
 
-[目录](../README.md#已有章节) · [运行示例](../README.md#运行书里的小例子) · [上一章](../09-injection/) · [下一章](../11-ownership/)
+[目录](../README.md#已有章节) · [上一章](../09-injection/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../11-ownership/)
 
-[用双问号指定默认值](#用双问号指定默认值) · [区分格式错误和端口越界](#区分格式错误和端口越界) · [问号用法速查](#问号用法速查) · [源码和练习](#源码和练习)
+这一章专门啃透 Blood 里最常见也最容易混用的三个概念：`Option`、`Result` 和问号一家子（`?`、`??`）。我们拿一个“读取命令行端口并拼出地址”的小工具当例子，把“没传”、“传了空值”和“传错了”三种情况理得清清楚楚。
 
-这一章专门啃透 Blood 里最常见也最容易混用的三个符号：`Option`、`Result` 和问号一家子（`?`、`??`）。我们拿一个“读取命令行端口并拼出地址”的小工具当例子，把“没传”、“传了空值”和“传错了”三种情况理得清清楚楚。
+## 先看成品效果
 
-## 没传参数和传了空格
-
-规则很简单：用户压根没传端口时，默认用 `8080`；只要传了，哪怕只传了两个空格，也要认真检查它是不是合法端口。
-
-```rust
-test "blank port" {
-    assert endpoint(.None).value()? == "http://localhost:8080"
-    assert endpoint(.Some("  ")).error()? == .Invalid
-    assert endpoint(.Some(" 80 ")).value()? == "http://localhost:80"
-}
-```
-
-只有在 `.None` 时才会启用默认值 `8080`。如果是 `.Some("  ")`，去掉首尾空格后变成 `.Some("")`——它依然是“有值”，照样会送进解析器，而空字符串读不出数字，所以最终判为 `.Invalid`。
-
-## 从命令行读端口
-
-下面几条命令可以挨个试一遍（程序只打印拼好的 URL，不会真去监听端口）：
+这个命令行工具会从参数里读取端口号，校验它在 `1..=65535` 范围内后拼出地址并打印（不会真去监听端口）；如果参数不合法，则往标准错误输出具体原因并返回退出码 `1`：
 
 ```sh
 blood run
-blood run -- " 3000 "
-blood run -- ""
-blood run -- abc
-blood run -- 0
-blood run -- 65536
-blood test
-```
+# 输出：http://localhost:8080（退出码 0）
 
-| 命令行输入 | `arg(0)` 拿到的值 | 终端输出 | 退出码 |
-|---|---|---|---|
-| 不传参数 | `.None` | `http://localhost:8080` | 0 |
-| `" 3000 "` | `.Some(" 3000 ")` | `http://localhost:3000` | 0 |
-| `""` | `.Some("")` | 端口格式错误 | 1 |
-| `abc` | `.Some("abc")` | 端口格式错误 | 1 |
-| `0` 或 `65536` | 有值，但超出 `1..=65535` | 端口应在 1 到 65535 之间 | 1 |
+blood run -- " 3000 "
+# 输出：http://localhost:3000（退出码 0）
+
+blood run -- "   "
+# stderr：端口格式错误（退出码 1）
+
+blood run -- abc
+# stderr：端口格式错误（退出码 1）
+
+blood run -- 0
+# stderr：端口应在 1 到 65535 之间（退出码 1）
+
+blood run -- 65536
+# stderr：端口应在 1 到 65535 之间（退出码 1）
+```
 
 每跑完一条，顺手敲一下 `echo $?` 就能看到退出码（`$?` 是 shell 自己的变量）。从 `main` 往里顺着读，数据一共经过四道关卡：
 
@@ -54,81 +40,115 @@ configured_port            u64 fails { PortError }   缺省用 8080，填错就�
 endpoint                   Result<str, PortError>    把拼好的地址或错误包装成值交给 main
 ```
 
-## 用 Option 表示缺省参数
+想先体验成品？可以先到 `solution/` 里跑一轮上面的命令：
+
+```sh
+cd 10-option-result/solution
+blood run
+blood run -- " 3000 "
+```
+
+体验完记得回到 `10-option-result/`，我们从 `starter/` 开始分 4 步亲手把它写出来。
+
+---
+
+## 准备工作：认识起点文件并运行初始检查
+
+打开 [starter/](starter/) 目录，里面有三个文件：
+
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson10`、入口 `lesson10.main` 和工具链版本 `0.0.23`。
+- [starter/main.blood](starter/main.blood)：源码骨架，**已经提前为你保留好了错误枚举 `@derive(Copy, Eq) priv enum PortError { Invalid, OutOfRange }`**，以及留着 `TODO(Step 1)` ~ `TODO(Step 4)` 标记的五个函数位置。
+- [starter/port_tests.blood](starter/port_tests.blood)：独立测试文件，包含 10 条按步骤打好 `@tag` 的测试（覆盖缺失与空串、边界端口、惰性兜底、`Option`/`Result` 互转等）。
+
+先进入 `starter/`，确认初始环境是通的：
+
+```sh
+cd 10-option-result/starter
+blood check
+blood test --list
+```
+
+你会看到 `ok: check`，以及列出的分步测试：
+
+- `@tag("step1")`：`normalize keeps empty string distinct from missing`、`a default keeps zero and false`、`option fallback runs only when missing`
+- `@tag("step2")`：`parse_port separates invalid format from out of range`、`defaulting a failure discards the reason`
+- `@tag("step3")`：`missing is different from an empty string`、`trim and accept both endpoints`、`result propagates the reason`、`convert between missing and failed`、`result default`
+
+> **动手前先跑一次 `blood test --tag step1` 看到红灯是正常的，写完代码再跑变绿才算过关。**
+
+如果中途卡壳，随时可以对照 [solution/main.blood](solution/main.blood)。
+
+---
+
+## Step 1：实现 `normalize`——用 `Option` 区分“没传”和“空字符串”
 
 Blood 里的普通 `str` 没有 Java 那种随处可见的 `null`。如果一个字符串“可能不存在”，就必须显式把类型写成 `Option<str>`。以点号开头的 `.Some` 和 `.None` 是枚举分支的简写，编译器会根据上下文自动推断它属于 `Option`。
 
-```rust
-let missing: Option<str> = .None
-let empty: Option<str> = .Some("")
-let actual: Option<str> = .Some("3000")
-```
+### 改哪里
 
-| 我想表达什么 | Blood | Java |
-|---|---|---|
-| 没有值 | `.None` | `Optional.empty()` |
-| 有一个空字符串 | `.Some("")` | `Optional.of("")` |
-| 只想问有没有值 | `opt.is_some()` | `opt.isPresent()` |
-| 只想问是不是空的 | `opt.is_none()` | `opt.isEmpty()` |
-| 有值时才做某件事 | `if opt is .Some(x) { … }` | `opt.ifPresent(x -> …)` |
-| 转换里面的值 | `opt.map(...)` | `opt.map(...)` |
-| 转换函数本身也返回可选值 | `opt.and_then(...)` | `opt.flatMap(...)` |
+打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 1)` 注释的 `normalize` 函数。
 
-为什么非要把“没传参数”和“传了空字符串”分这么开？因为空字符串是用户实实在在敲进来的内容。`trim()` 把全空白修成空字符串后，它到底算不算“缺省”，应该由业务规则说了算，而不是让类型系统替你偷偷吞掉。
+### 写什么
 
-### Option 上的单问号
+把 `normalize` 补全为：
 
 ```rust
+// 只去掉首尾空白。显式传入的空字符串仍然是一个值。
 priv fn normalize(move raw: Option<str>) -> Option<str> {
     let text = raw?
     .Some(text.trim())
 }
 ```
 
-这里的 `raw?` 就像个小开关：如果 `raw` 是 `.Some(" 3000 ")`，就把里面的字符串取出来赋给 `text`；要是碰上 `.None`，整个 `normalize` 直接在原地返回 `.None`，下面那行压根不执行。把它拆开写成等价的控制流，其实就是：
+### 为什么这样写
+
+1. **为什么把“没传参数”和“传了空格”分这么开**：如果用户只传了 `"  "`，去掉首尾空白后会变成 `.Some("")`——它依然代表“用户确实传了一个参数”，只是内容为空。我们不想让类型系统偷偷把空字符串吞成 `.None` 进而静默用上默认端口，而是交给后续解析器按 `.Invalid` 诚实报错。
+2. **Option 上的单问号 `?`**：这里的 `raw?` 就像个小开关：如果 `raw` 是 `.Some(" 3000 ")`，就把里面的字符串取出来赋给 `text`；要是碰上 `.None`，整个 `normalize` 直接在原地返回 `.None`，下面那行压根不执行。把它拆开写成等价的控制流，其实就是：
+   ```rust
+   let .Some(text) = raw else { return .None }
+   ```
+   （我们在[第 01 章](../01-guess/)已经用过 `let ... else` 解构 `Option`。）
+3. **分清 `move` 和 `?`**：`move raw` 说的是把所有权交给这个函数，而 `?` 决定控制流要不要提前返回，它们各自管一件事。记住前提：只有当外层函数也返回 `Option<...>` 时，才能在里面对 `Option` 用 `?` 提前返回。
+4. **顺便认识 `Option` 常用写法**：
+
+   | 我想表达什么 | Blood | Java |
+   |---|---|---|
+   | 没有值 | `.None` | `Optional.empty()` |
+   | 有一个空字符串 | `.Some("")` | `Optional.of("")` |
+   | 只想问有没有值 | `opt.is_some()` | `opt.isPresent()` |
+   | 只想问是不是空的 | `opt.is_none()` | `opt.isEmpty()` |
+   | 有值时才做某件事 | `if opt is .Some(x) { … }` | `opt.ifPresent(x -> …)` |
+   | 转换里面的值 | `opt.map(...)` | `opt.map(...)` |
+   | 转换函数本身也返回可选值 | `opt.and_then(...)` | `opt.flatMap(...)` |
+
+### 怎么验证
+
+在 `10-option-result/starter` 目录下运行第 1 步的测试：
+
+```sh
+blood test --tag step1
+```
+
+预期 3 条测试全部通过：除了验证 `normalize(.Some("   ")) == .Some("")`，测试还会确认 `.Some(0)`、`.Some(false)` 在 `??` 下不会被当成缺省值吞掉，且 `??` 右边的兜底函数只在左边为 `.None` 时才会被求值（惰性求值，类似 Java 的 `orElseGet` 而不是急切的 `orElse`）。
+
+> **常见小坑**：如果你习惯性地在 `normalize` 里顺手加了 `if text.trim().is_empty() { return .None }`，那测试里验证空字符串的断言就会失败！
+
+---
+
+## Step 2：实现 `parse_port`——用 `fails` 与 `catch` 区分失败原因
+
+`Option` 只能告诉你“没有”，却没法说清“为什么错”。前面保留的 `@derive(Copy, Eq) priv enum PortError { Invalid, OutOfRange }` 正是用来把“格式不对”和“数字越界”分开。
+
+### 改哪里
+
+打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 2)` 注释的 `parse_port` 函数。
+
+### 写什么
+
+把 `parse_port` 补全为：
 
 ```rust
-let .Some(text) = raw else { return .None }
-```
-
-顺便分清两个概念：`move raw` 说的是把所有权交给这个函数，而 `?` 决定控制流要不要提前返回，它们各自管一件事。在 Java 里，同样的效果通常用 `map` 来写：
-
-```java
-static Optional<String> normalize(Optional<String> raw) {
-    return raw.map(String::strip);
-}
-```
-
-记住一个小前提：只有当外层函数也返回 `Option<...>` 时，你才能在里面对 `Option` 用 `?` 提前返回；要是外层必须返回普通的 `str`，那就要么给个默认值，要么改改外层签名，把“有没有”交给调用方处理。
-
-## 用双问号指定默认值
-
-先看下面这两行代码，心里猜一下：如果用户输入 `"abc"`，两行分别会算出什么？
-
-```rust
-let text = normalize(move raw) ?? "8080"
-let port = parse_port(text) ?? 8080
-```
-
-第一行在 `Option<str>` 上兜底，只处理“没传”的情况——`"abc"` 显然是传了的，所以会被原样送去解析并报错；第二行直接给可能失败的 `parse_port` 兜底，结果无论是格式写错了还是端口号越界了，统统都会悄悄变成 `8080`！**所以本章正式代码里只采用了第一种策略，绝不掩盖用户的拼写错误。**
-
-另外，`.Some(0)`、`.Some(false)`、`.Some("")` 都属于“已经有值”，`??` 会忠实地把它们留下来，而且只要左边有值，右边的兜底表达式压根不会被执行（[测试文件](port_tests.blood)最后一条专门用计数器验证了这种惰性求值）。
-
-```java
-String text = normalize(raw).orElse("8080");
-String other = normalize(raw).orElseGet(() -> loadDefault());
-```
-
-如果默认值是个死常量，Java 的 `orElse("8080")` 就够用；可要是默认值需要现场算出来，Blood 的 `opt ?? load_default()` 行为其实更像 Java 的 `orElseGet`——Java 如果错写成 `orElse(loadDefault())`，不管需不需要默认值都会先把 `loadDefault()` 跑一遍。
-
-## 区分格式错误和端口越界
-
-`Option` 只能告诉你“没有”，却没法说清“为什么错”。这时候就要先定义自己的错误枚举，并在函数签名里声明可能抛出它：
-
-```rust
-@derive(Copy, Eq)
-priv enum PortError { Invalid, OutOfRange }
-
+// 数字格式错误和数值太大是两类不同的失败。
 priv fn parse_port(text: str) -> u64 fails { PortError } {
     let n = std.num.parse_u64(text) catch {
         std.Malformed { .. } => fail .Invalid,
@@ -139,37 +159,53 @@ priv fn parse_port(text: str) -> u64 fails { PortError } {
 }
 ```
 
-这里有两道检查：`std.num.parse_u64` 先把文本转成无符号整数——像 `"abc"` 或 `"-1"` 这种格式不对的会报 `std.Malformed`，像 `"18446744073709551616"` 这种连 `u64` 都装不下的会报 `std.Overflow`。紧接着 `catch` 把这两种底层错误翻译成业务自己的 `PortError`。最后再加一道端口范围检查：`0` 和 `65536` 虽然都是合法的 `u64`，但超出本例要求的 `1..=65535`，照样 `fail .OutOfRange`。
+### 为什么这样写
 
-- `fails { PortError }` 写在签名里，相当于 Java 的 `throws PortException`。
-- `fail .Invalid` 用来主动触发错误，相当于 `throw new PortException(...)`。
-- `catch` 负责在当场拦截错误；这里的用法是把底层错误“翻译”成更贴合业务的错误再往上抛。
+1. **错误翻译（`catch` + `fail`）**：`std.num.parse_u64`（我们在[第 01 章](../01-guess/)、[第 03 章](../03-config/)都见过它）把文本转成无符号整数时，像 `"abc"` 或 `"-1"` 会报 `std.Malformed`，像 `"18446744073709551616"` 这种连 `u64` 都装不下的大数会报 `std.Overflow`。紧接着 `catch` 把这两种底层错误当场翻译成业务自己的 `.Invalid` 和 `.OutOfRange` 再往上抛。
+2. **业务范围校验**：`0` 和 `65536` 虽然都是合法的 `u64`，但超出端口号要求的有效范围 `1..=65535`，同样需要主动 `fail .OutOfRange`。
+3. **签名里的 `fails { PortError }`**：相当于 Java 的 `throws PortException`，`fail .Invalid` 相当于 `throw`。这样调用方一眼就知道这个函数可能因为哪些业务原因失败。
 
-### 可能失败的调用后面也能写 ?
+### 怎么验证
+
+运行第 2 步的 2 条测试：
+
+```sh
+blood test --tag step2
+```
+
+预期 2 条测试全部通过（一条验证 `"abc"`/`"-1"`/`"0"`/`"65536"`/`"18446744073709551616"`/`" 1 "`/`"65535"` 的精确分类，另一条验证 `parse_port("abc") ?? 8080` 虽然能直接给失败兜底，但会扔掉具体错误原因）。
+
+> **常见小坑**：如果忘了写 `std.Overflow { .. } => fail .OutOfRange` 而把两种错误都笼统映射成 `.Invalid`，超大整数就会走错分支。
+
+---
+
+## Step 3：实现 `configured_port` 和 `endpoint`——用 `??`、`try` 和 `Result` 组装结果
+
+先看清这两个函数在设计上的分工：
 
 ```rust
+// configured_port(move raw: Option<str>) -> u64 fails { PortError }
+// endpoint(move raw: Option<str>) -> Result<str, PortError>
+```
+
+前者走 `fails` 错误通道，调用方必须接住错误或继续往上抛；后者用 `try` 把成败打包成一个普通的 `Result<str, PortError>` 值——拿到手以后，想存进列表（就像[第 08 章](../08-download/)批量下载把每条请求的结果装进列表那样）、慢慢检查或者延后处理都随你。
+
+### 改哪里
+
+打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 3)` 注释的 `configured_port` 和 `endpoint` 函数。
+
+### 写什么
+
+把这两个函数补全如下：
+
+```rust
+// 只有缺少参数时才选默认端口。
 priv fn configured_port(move raw: Option<str>) -> u64 fails { PortError } {
     let text = normalize(move raw) ?? "8080"
     parse_port(text)?
 }
-```
 
-成功时 `parse_port(text)?` 直接算出端口号；失败时，这个 `?` 会把 `PortError` 沿着 `fails` 通道往外送。Java 方法只要声明了 `throws`，内部调别的抛异常方法通常不用加任何符号；而 Blood 要求写上 `?`，让你一眼就能看清哪一行可能中途跳出。
-
-## 用 Result 返回地址或错误
-
-比比看下面这两个函数签名：
-
-```rust
-// parse_port(text: str) -> u64 fails { PortError }
-// endpoint(move raw: Option<str>) -> Result<str, PortError>
-```
-
-第一种用 `fails` 走错误通道，调用方必须接住错误或继续往上抛；第二种干脆把成败打包成一个普通的 `Result<str, PortError>` 返回值——拿到手以后，想存进列表、慢慢检查或者延后处理都随你。
-
-`Result<T, E>` 有 `.Ok(T)` 和 `.Err(E)` 两个分支，两边都带着数据。能把具体的出错原因带在身上，正是它和 `Option<T>` 最大的区别。
-
-```rust
+// 把可能失败的调用变成一个可以传递的值。
 priv fn endpoint(move raw: Option<str>) -> Result<str, PortError> {
     let result: Result<u64, PortError> = try configured_port(move raw)
     let port = result?
@@ -177,39 +213,121 @@ priv fn endpoint(move raw: Option<str>) -> Result<str, PortError> {
 }
 ```
 
-1. 先用 `try configured_port(...)` 把单错误类型的失败“装进盒子里”，成功变成 `.Ok(port)`，失败变成 `.Err(error)`。正因为当场装盒了，`endpoint` 自己的签名也就不再需要写 `fails { PortError }`。
-2. 接着 `result?` 试着拆开盒子：拿到端口就继续往下走；要是 `.Err(e)`，就直接提前返回 `.Err(e)`，后面的字符串拼接根本不跑。注意这里外层的成功类型从 `u64` 变成了 `str`，错误类型 `PortError` 保持不变。
-3. 最后 `main` 用 `match` 分别接住 `.Ok(url)`、`.Err(.Invalid)` 和 `.Err(.OutOfRange)`，打印不同文案并返回对应的退出码。
+### 为什么这样写
 
-其实上面第 2、3 两行合在一起，等价于下面这段更直白的 `match`：
+1. **双问号 `??` 放在 `normalize` 后面，绝不放在 `parse_port` 后面**：比较一下：
+   ```rust
+   let text = normalize(move raw) ?? "8080"
+   let port = parse_port(text) ?? 8080
+   ```
+   第一行只给“没传参数（`.None`）”兜底——用户传了 `"abc"` 时，它依然会被原样送去 `parse_port` 并诚实报错；第二行直接给可能失败的 `parse_port` 兜底，结果无论是格式错了还是端口越界，统统都会悄悄变成 `8080`！**所以这里必须把 `?? "8080"` 放在 `normalize` 后面，绝不掩盖用户的拼写错误。**
+2. **可能失败的调用后面写 `?`**：Java 方法只要声明了 `throws`，内部调别的抛异常方法通常不用加符号；而 Blood 要求在 `parse_port(text)?` 末尾写出 `?`，让你一眼就能看清哪一行会沿着 `fails` 通道中途跳出。
+3. **`try` 装盒 + `Result` 上的 `?`**：`try configured_port(move raw)` 把单错误类型的失败“装进盒子里”，成功变成 `.Ok(port)`，失败变成 `.Err(error)`，因此 `endpoint` 签名里就不再需要 `fails { PortError }`。紧接着 `let port = result?` 试着拆开盒子：拿到端口就拼出 `.Ok("http://localhost:$port")`；要是 `.Err(e)`，就直接提前返回 `.Err(e)`。这两行等价于：
+   ```rust
+   match result {
+       .Ok(port) => .Ok("http://localhost:$port"),
+       .Err(error) => .Err(error),
+   }
+   ```
+4. **一个编译器会拦住的误用**：在 Blood 0.0.23 中，`parse_port("abc") ?? 8080` 可以编译，但如果你手滑对 `Result` 变量写 `result ?? 8080`，编译器会报 `type_mismatch` 把你拦下——对 `Result` 兜底要用 `result.unwrap_or(8080)`。此外，两者还能随时互转：`option.ok_or(error)` 把 `.None` 补上原因变成 `.Err(error)`；反过来 `result.ok()` 会把 `.Err` 扔掉原因变成 `.None`。
+
+### 怎么验证
+
+运行第 3 步的 5 条测试：
+
+```sh
+blood test --tag step3
+```
+
+预期 5 条测试全部通过（`"missing is different from an empty string"`、`"trim and accept both endpoints"`、`"result propagates the reason"`、`"convert between missing and failed"`、`"result default"`）。
+
+---
+
+## Step 4：实现 `main`——用 `match` 分支处理结果并设置退出码
+
+### 改哪里
+
+打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 4)` 注释的 `main` 函数。
+
+### 写什么
+
+把 `main` 补全为：
 
 ```rust
-match result {
-    .Ok(port) => .Ok("http://localhost:$port"),
-    .Err(error) => .Err(error),
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let result = endpoint(std.sys.Env.arg(0))
+    match result {
+        .Ok(url) => {
+            std.sys.Stdio.write_out("$url\n")?
+            0
+        },
+        .Err(.Invalid) => {
+            std.sys.Stdio.eprintln("端口格式错误")
+            1
+        },
+        .Err(.OutOfRange) => {
+            std.sys.Stdio.eprintln("端口应在 1 到 65535 之间")
+            1
+        },
+    }
 }
 ```
 
-### 一个编译器会拦住的误用
+### 为什么这样写
 
-在 Blood 0.0.23 中，下面这两种“失败时用 8080 兜底”的写法都能编译通过，但注意它们左边的类型完全不同：
+1. **`std.sys.Env.arg(0)` 返回 `Option<str>`**：我们在[第 04 章](../04-todo/)用过它——和 C/Go/Rust 不同，Blood 的 `arg(0)` 拿到的**不是程序名本身**，而是 `blood run --` 后面的第一个业务参数；没传参数时正好返回 `.None`，无缝对接 `endpoint`！
+2. **穷尽匹配 `Result<str, PortError>`**：`match result` 把 `.Ok(url)`、`.Err(.Invalid)` 和 `.Err(.OutOfRange)` 全部覆盖到位。正常情况往标准输出打印 URL 并返回退出码 `0`；异常情况用 `eprintln` 把可读提示写到标准错误流并返回 `1`。
 
-```rust
-let a = parse_port("abc") ?? 8080
+### 怎么验证
 
-let result: Result<u64, PortError> = try parse_port("abc")
-let b = result.unwrap_or(8080)
+在 `10-option-result/starter` 目录下依次检查并测试五组典型输入：
+
+```sh
+blood check
+blood run
+blood run -- 3000
+blood run -- "   "
+blood run -- 0
+blood run -- abc
 ```
 
-如果你手滑直接写 `result ?? 8080`，编译器会报 `type_mismatch` 把你拦下——因为 `try` 已经把失败变成了携带错误信息的 `Result` 值，而不是 `fails` 调用或 `Option`。如果你后面还要根据不同错误做区分，就用 `match`；只有确定真的不在乎具体原因时，才用 `.unwrap_or(8080)`。
+预期依次输出：
 
-此外，两者之间还能随时互转：`option.ok_or(error)` 可以把 `.None` 补上原因变成 `.Err(error)`；反过来 `result.ok()` 会把 `.Err` 扔掉原因变成 `.None`——不过一旦丢了错误原因，可就找不回来了。
+- `blood run` → `http://localhost:8080`
+- `blood run -- 3000` → `http://localhost:3000`
+- `blood run -- "   "` → 标准错误打印 `端口格式错误`，退出码为 `1`
+- `blood run -- 0` → 标准错误打印 `端口应在 1 到 65535 之间`，退出码为 `1`
+- `blood run -- abc` → 标准错误打印 `端口格式错误`，退出码为 `1`
 
-## Java 对照
+---
 
-下面这段对照片段可以直接放进 Java 17 的类里（需导入 `java.util.Optional` 和 `java.math.BigInteger`）。Java 用受检异常往外传错误原因；为了让超长整数也能顺利走到越界分支，这里借用了 `BigInteger`（只针对本章这组示例输入做对比）。
+## 最终验收
+
+在 `10-option-result/starter` 目录下跑完所有门禁检查：
+
+```sh
+blood test
+blood check
+blood lint main.blood
+blood lint port_tests.blood
+blood build
+```
+
+10 条测试全部通过、静态检查和构建全绿之后，回到 `10-option-result/` 用 `diff` 检查你的代码和参考答案：
+
+```sh
+cd ..
+diff -ru starter solution
+```
+
+---
+
+## Java / Rust 对照
+
+下面这段 Java 17 代码实现了完全相同的逻辑（需导入 `java.util.Optional` 和 `java.math.BigInteger`）。为了让超长整数也能顺利走到越界分支而不是在 `Integer.parseInt` 里抛出同一种 `NumberFormatException`，这里借用了 `BigInteger`：
 
 ```java
+// Java 17
 enum Reason { INVALID, OUT_OF_RANGE }
 
 static class PortException extends Exception {
@@ -247,11 +365,29 @@ public static void main(String[] args) {
 }
 ```
 
-两边思路其实很一致：把“没填”交给可选值，把“填错了”交给带原因的错误。区别只在于代码组织：Java 版一路把异常抛到 `main` 才 `try/catch`；Blood 版则在 `endpoint` 里用 `try` 转成了 `Result`。当然，Blood 也完全可以一路用 `fails` + `?` 透传到入口再 `catch`，全看调用方需要怎么消费。
+再对照一下 Rust 的等价写法（Rust 没有独立的 `fails` 通道，统一用 `Result<T, E>` 返回并配合 `?` 传播）：
 
-回头看看[第 8 章的批量下载](../08-download/main.blood)，那里正是因为每个请求都必须保留各自的成败结果（不能因为第一个请求挂了就让后面成功的请求白跑），才用 `Result` 把每条请求的结果装进列表里。
+```rust
+// Rust
+fn normalize(raw: Option<String>) -> Option<String> {
+    Some(raw?.trim().to_string())
+}
 
-## 问号用法速查
+fn parse_port(text: &str) -> Result<u16, PortError> {
+    // 在 Rust 里若需区分空串/非法字符和 Overflow，通常检查 IntErrorKind
+    let n: u64 = text.parse().map_err(|_| PortError::Invalid)?;
+    if n == 0 || n > 65535 { return Err(PortError::OutOfRange); }
+    Ok(n as u16)
+}
+
+fn endpoint(raw: Option<String>) -> Result<String, PortError> {
+    let text = normalize(raw).unwrap_or_else(|| "8080".to_string());
+    let port = parse_port(&text)?;
+    Ok(format!("http://localhost:{port}"))
+}
+```
+
+### 问号用法速查
 
 | 左边是什么类型 | 后面写 `?` 会怎样 | 想要默认值时写什么 |
 |---|---|---|
@@ -259,7 +395,7 @@ public static void main(String[] args) {
 | `Result<T, E>` | 拆出 `T`；遇到 `.Err(e)` 就让当前函数提前返回 `.Err(e)` | `result.unwrap_or(fallback)` |
 | `f() -> T fails { E }` 的调用 | 拿到 `T`；失败时沿着 `fails` 通道继续往外抛 | `f() ?? fallback` |
 
-记住一点：用 `?` 之前，外层函数的返回值或 `fails` 签名得接得住它提前抛出的东西。排错时如果不确定该写哪一个，先在草稿纸上标出左边的实际类型，答案马上就出来了。也可以在本章目录跑这几条命令查实时文档：
+记住一点：用 `?` 之前，外层函数的返回值或 `fails` 签名得接得住它提前抛出的东西。也可以在 `starter/` 目录下运行下面几条命令查实时文档：
 
 ```sh
 blood guide effects
@@ -268,10 +404,12 @@ blood map --sig 'std.Option.*'
 blood map --sig 'std.Result.*'
 ```
 
-## 源码和练习
+---
 
-[完整示例](main.blood) · [八个测试](port_tests.blood)
+## 课后挑战
 
-1. **把全空白也当成缺省**：只改 `normalize`，让 `"   "` 和 `""` 统统返回 `.None`。更新第一条测试，确认它们都走回默认端口 `8080`，而 `"abc"` 依然报格式错误。顺便想一想：要是偷懒直接在 `parse_port` 后面接 `?? 8080`，哪条测试会挂掉？
-2. **细分出第三种错误**：给 `PortError` 增加 `.Zero`，把端口 `0` 单独分出去。改完先跑一次 `blood check`，看看编译器怎么提醒你 `main` 里的 `match` 漏了一个分支；补齐提示语和测试，确认 `0`、`65536`、`abc` 会给出三种互不相同的错误。
-3. **一次处理一整批端口**：依次处理 `"3000"`、`"abc"` 和 `"8080"`，把三个结果放进 `Vec<Result<str, PortError>>`。写断言验证第 1 项和第 3 项都成功了、第 2 项是 `.Invalid`——中间的失败绝不能拦住最后一个端口。
+做完主流程后，继续在 `starter/` 里挑战下面三个升级练习：
+
+1. **把全空白也当成缺省**：只改 `starter/main.blood` 里的 `normalize`，让 `"   "` 和 `""` 统统返回 `.None`。同步更新 `starter/port_tests.blood` 里对应的测试，确认它们都走回默认端口 `8080`，而 `"abc"` 依然报格式错误。顺便想一想：要是偷懒直接在 `parse_port` 后面接 `?? 8080`，哪条测试会挂掉？
+2. **细分出第三种错误**：给 `PortError` 增加 `.Zero`，把端口 `0` 单独分出去。改完先跑一次 `blood check`，看看编译器怎么提醒你 `main` 里的 `match` 漏了一个分支；补齐提示语和测试，运行 `blood test` 和 `blood run -- 0` 确认 `0`、`65536`、`abc` 会给出三种互不相同的错误。
+3. **一次处理一整批端口**：在 `port_tests.blood` 里写一条新测试，依次调用 `endpoint` 处理 `"3000"`、`"abc"` 和 `"8080"`，把三个结果放进 `Vec<Result<str, PortError>>`。写断言验证第 1 项和第 3 项都成功了、第 2 项是 `.Invalid`——中间的失败绝不能拦住最后一个端口。

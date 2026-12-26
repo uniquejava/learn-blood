@@ -1,0 +1,44 @@
+namespace lesson03
+
+@derive(std.Json)
+priv struct Config { name: str, port: u16 }
+
+priv fn load(path: str) -> Config needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    // TODO(Step 1): 读取 path 指向的文本，解码为 Config 并传播错误。
+    Config { name: "", port: 0 }
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    // TODO(Step 2): 加载 config.json，重新编码并写入 config.out.json，打印名称和端口。
+}
+
+@tag("step1")
+test "configuration survives a JSON round trip" {
+    provide { std.sys.MemFs } {
+        let original = Config { name: "小夏", port: 8080 }
+        std.sys.write_text("demo.json", std.json.encode(original))?
+        let copy = load("demo.json")?
+        assert copy.name == original.name
+        assert copy.port == original.port
+    }
+}
+
+@tag("step1")
+test "wrong field type is rejected" {
+    let text = r#"{"name":"Cyper","port":"abc"}"#
+    assert (try std.json.decode<Config>(text)).is_err()
+}
+
+@tag("step2")
+test "main reads config.json and writes config.out.json" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("config.json", r#"{"name":"Cyper","port":18766}"#)?
+        main()?
+        assert std.sys.Fs.exists("config.out.json")?
+        let config = std.json.decode<Config>(std.sys.Fs.read_text("config.out.json")?)?
+        assert config.name == "Cyper"
+        assert config.port == 18766
+    }
+}

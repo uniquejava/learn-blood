@@ -1,0 +1,39 @@
+namespace lesson09
+
+pub service Catalog {
+    fn price() -> u64
+}
+
+pub service Shipping {
+    fn fee(subtotal: u64) -> u64
+}
+
+pub layer Catalog.Store: Catalog {
+    // TODO(Step 1): 每本定价 4000 分。
+    fn price() -> u64 { 0 }
+}
+
+pub layer Shipping.Standard: Shipping {
+    // TODO(Step 1): 满 10000 分免邮，否则收 600 分。
+    fn fee(subtotal: u64) -> u64 { 0 }
+}
+
+pub layer Shipping.Free: Shipping {
+    // TODO(Step 1): 包邮始终返回 0，请确认这个默认值。
+    fn fee(subtotal: u64) -> u64 { 0 }
+}
+
+priv bundle CheckoutNeeds = { Catalog, Shipping }
+priv bundle Store = { Catalog.Store, Shipping.Standard }
+
+// TODO(Step 2): 从 Catalog 取单价乘以数量。
+priv fn subtotal(quantity: u64) -> u64 needs { Catalog } { 0 }
+
+// TODO(Step 2): 先算小计，再加上 Shipping 按小计算出的运费。
+priv fn total(quantity: u64) -> u64 needs { CheckoutNeeds } { 0 }
+
+// TODO(Step 2): 将数量和总价插入“共 … 本，实付 … 分”。
+priv fn receipt(quantity: u64) -> str needs { CheckoutNeeds } { "" }
+
+// TODO(Step 3): 用 Store 和包邮组合分别输出两本书的收据。
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {}
