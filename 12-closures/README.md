@@ -1,6 +1,6 @@
 # 12 · 用闭包统计成绩
 
-[目录](../README.md#已有章节) · [上一章](../11-ownership/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../13-lazy/)
+[目录](../README.md#章节目录) · [上一章](../11-ownership/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../13-lazy/)
 
 这一章借着打印一份成绩报告，带你认识 Blood 的闭包、尾随闭包写法和高阶函数——顺便在 `trace.blood` 里做个小实验，看看为什么同样是 `map` 接 `any`，Blood、Java 和 Rust 跑出来的执行顺序不太一样。
 

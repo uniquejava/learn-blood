@@ -1,6 +1,6 @@
 # 03 · 读写 JSON 配置
 
-[目录](../README.md#已有章节) · [上一章](../02-grades/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../04-todo/)
+[目录](../README.md#章节目录) · [上一章](../02-grades/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../04-todo/)
 
 写工具或后端服务时，十有八九要跟配置文件打交道。这一章我们用 `@derive(std.Json)` 让编译器自动替结构体生成 JSON 读写代码，顺便上手 Blood 的文件读写能力 `std.sys.Fs`、多错误签名 `fails` 以及内存文件系统替身 `MemFs`。
 

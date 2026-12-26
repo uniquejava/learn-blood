@@ -1,6 +1,6 @@
 # 01 · 猜数字
 
-[目录](../README.md#已有章节) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../02-grades/)
+[目录](../README.md#章节目录) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../02-grades/)
 
 这一章我们用不到 50 行代码写一个终端猜数字游戏，在实战中认识 Blood 的函数、`if` 表达式、循环读输入、`Option` 兜底以及 `needs` / `fails` 声明。
 

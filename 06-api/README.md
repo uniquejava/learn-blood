@@ -1,6 +1,6 @@
 # 06 · 提供图书 API
 
-[目录](../README.md#已有章节) · [上一章](../05-client/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../07-sqlite/)
+[目录](../README.md#章节目录) · [上一章](../05-client/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../07-sqlite/)
 
 这一章我们写一个图书 HTTP 服务端：对 `GET /books` 返回书目列表，对 `GET /books/1`、`GET /books/2` 返回单本书，查不到的编号则返回 404。最有意思的地方在于：只需用 `@derive(http.Api)` 声明一次接口契约，Blood 就会顺手把服务端路由分发和类型安全的回环测试客户端一并生成出来。
 
