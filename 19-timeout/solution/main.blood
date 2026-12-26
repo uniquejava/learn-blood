@@ -1,0 +1,52 @@
+namespace lesson19
+
+priv fn demo()
+    needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.tasks.Timeout, MirrorError } {
+    let primary = MirrorSpec { name: "primary", delay_ms: 80, ok: true, body: "from-primary" }
+    let backup = MirrorSpec { name: "backup", delay_ms: 10, ok: true, body: "from-backup" }
+    let winner = race_mirrors(primary, backup)?
+    assert winner == "from-backup"
+    std.sys.Stdio.write_out("race winner=$winner\n")?
+
+    let offline = MirrorSpec { name: "primary", delay_ms: 5, ok: false, body: "" }
+    let healthy = MirrorSpec { name: "backup", delay_ms: 25, ok: true, body: "from-backup" }
+    let fallback = race_ok_mirrors(offline, healthy)?
+    assert fallback == "from-backup"
+    std.sys.Stdio.write_out("race_ok winner=$fallback\n")?
+
+    let timed_out = try {
+        let _ = download_with_timeout("slow.txt", 4, 30, 45)?
+        false
+    } catch {
+        std.tasks.Timeout {} => true,
+        _ => ?,
+    }
+    let clean = !std.sys.Fs.exists("slow.txt")? && !std.sys.Fs.exists("slow.txt.part")?
+    assert timed_out && clean
+    std.sys.Stdio.write_out("timeout status=timed_out clean=$clean\n")?
+
+    let body = download_with_timeout("fast.txt", 3, 5, 200)?
+    let lines = body.lines().len()
+    let saved = std.sys.Fs.exists("fast.txt")? && !std.sys.Fs.exists("fast.txt.part")?
+    assert lines == 3 && saved
+    std.sys.Stdio.write_out("complete status=ok lines=$lines clean=$saved\n")?
+}
+
+priv fn compare()
+    needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.tasks.Timeout, MirrorError } {
+    demo()?
+}
+
+pub fn main() -> u8
+    needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.tasks.Timeout, MirrorError } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let mode = std.sys.Env.arg(0) ?? "demo"
+        if mode == "demo" { demo()? }
+        else if mode == "compare" { compare()? }
+        else {
+            std.sys.Stdio.eprintln("blood run -- [demo|compare]")
+            return 2
+        }
+        0
+    }
+}

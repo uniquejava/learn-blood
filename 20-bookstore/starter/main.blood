@@ -1,0 +1,68 @@
+namespace lesson20
+
+priv fn race_last_copy(db: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>)
+    -> Vec<Result<OrderReceipt, StoreError>> needs { Shipping, Notifier, std.tasks.Tasks, std.sys.Fs } {
+    scope {
+        let alice = fork { try place_order(db, OrderRequest { book_id: 1, buyer: "Alice" }, 250, false) }
+        let bob = fork { try place_order(db, OrderRequest { book_id: 1, buyer: "Bob" }, 250, false) }
+        [std.tasks.Task.join_ok(move alice), std.tasks.Task.join_ok(move bob)]
+    }
+}
+
+priv fn load_catalog(mut conn: bsqlite.Database, json_path: str) -> u64
+    needs { std.sys.Fs } fails { StoreError, std.Malformed } {
+    let text = std.sys.Fs.read_text(json_path) catch {
+        std.sys.IoError { path, kind } => fail .Io(std.sys.IoError { path, kind }),
+        _ => ?,
+    }
+    import_catalog(mut conn, text)?
+}
+
+priv fn demo() needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+    fails { bsqlite.Error, StoreError, std.sys.IoError, std.Malformed } {
+    // TODO(Step 4)
+}
+
+priv fn cmd_import(path: str, db_path: str) needs { std.sys.Fs, std.sys.Stdio }
+    fails { bsqlite.Error, StoreError, std.sys.IoError, std.Malformed } {
+    // TODO(Step 4)
+}
+
+priv fn cmd_serve(db_path: str)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks }
+    fails { bsqlite.Error, StoreError, std.sys.IoError, std.Malformed, http.RouteConflict } {
+    let db = std.sync.Shared.new_mutex(bsqlite.Database.open_rw(db_path)?)
+    defer std.sync.Shared.release_mutex_with(move db, { move conn => bsqlite.Database.close(move conn) })
+    std.sync.Shared.with_mutex(db) { mut conn =>
+        init_schema(mut conn)?
+        if conn.query("SELECT id FROM books LIMIT 1")?.is_empty() && std.sys.Fs.exists("catalog.json")? {
+            let _ = load_catalog(mut conn, "catalog.json")?
+        }
+    }
+    provide { StandardShipping, FastNotifier, LiveBookstore(db, 100), BookstoreApi.Http.App } {
+        std.sys.Stdio.eprintln("http://127.0.0.1:18768/books")
+        http.serve(18768)?
+    }
+}
+
+pub fn main() -> u8 fails { bsqlite.Error, StoreError, std.sys.IoError, std.Malformed, http.RouteConflict } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let mode = std.sys.Env.arg(0) ?? "demo"
+        match mode {
+            "demo" => demo()?,
+            "import" => {
+                let .Some(path) = std.sys.Env.arg(1) else {
+                    std.sys.Stdio.eprintln("blood run -- import <json-path> [db-path]")
+                    return 2
+                }
+                cmd_import(path, std.sys.Env.arg(2) ?? "bookstore.db")?
+            },
+            "serve" => cmd_serve(std.sys.Env.arg(1) ?? "bookstore.db")?,
+            _ => {
+                std.sys.Stdio.eprintln("blood run -- [demo | import <json-path> [db-path] | serve [db-path]]")
+                return 2
+            },
+        }
+    }
+    0
+}

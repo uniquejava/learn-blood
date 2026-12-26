@@ -1,0 +1,6 @@
+namespace lesson17
+
+pub fn main() {
+    let ch = std.sync.Channel.new<u64>(2)
+    std.sync.Channel.close(ch)
+}

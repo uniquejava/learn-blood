@@ -1,0 +1,41 @@
+namespace lesson18
+
+priv fn show_report(label: str, report: LedgerReport) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$label succeeded=${report.succeeded} rejected=${report.rejected} balance=${report.balance} entries=${report.entries}\n")?
+}
+
+priv fn demo() needs { std.tasks.Tasks, std.sys.Stdio } fails { std.sys.IoError } {
+    show_report("mutex", run_mutex(100, [80, 80]))?
+    show_report("actor", run_actor(100, [80, 80]))?
+}
+
+priv fn check_report(label: str, report: LedgerReport, clients: u64, amount: u64)
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    assert report.succeeded + report.rejected == clients
+    assert report.entries == report.succeeded
+    assert report.balance + report.entries * amount == 100
+    assert report.rejected == 0 || report.balance < amount
+    show_report(label, report)?
+}
+
+priv fn compare() needs { std.tasks.Tasks, std.sys.Stdio } fails { std.sys.IoError } {
+    let two: Vec<u64> = [80, 80]
+    let ten = Vec.filled<u64>(10, 20)
+    check_report("mutex_two", run_mutex(100, two), two.len(), 80)?
+    check_report("actor_two", run_actor(100, two), two.len(), 80)?
+    check_report("mutex_ten", run_mutex(100, ten), ten.len(), 20)?
+    check_report("actor_ten", run_actor(100, ten), ten.len(), 20)?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    provide { std.tasks.PoolTasks } {
+        let mode = std.sys.Env.arg(0) ?? "demo"
+        if mode == "demo" { demo()? }
+        else if mode == "compare" { compare()? }
+        else {
+            std.sys.Stdio.eprintln("blood run -- [demo|compare]")
+            return 2
+        }
+        0
+    }
+}

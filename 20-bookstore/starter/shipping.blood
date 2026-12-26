@@ -1,0 +1,41 @@
+namespace lesson20
+
+pub shareable service Shipping {
+    fn fee_cents(price_cents: u64) -> u64
+}
+
+pub layer StandardShipping: Shipping {
+    fn fee_cents(price_cents: u64) -> u64 {
+        // TODO(Step 2)
+        0
+    }
+}
+
+pub layer FreeShipping: Shipping {
+    fn fee_cents(_price_cents: u64) -> u64 {
+        // TODO(Step 2)
+        0
+    }
+}
+
+pub shareable service Notifier {
+    fn notify(order_id: u64, buyer: str) fails { std.tasks.Cancelled }
+}
+
+pub layer FastNotifier: Notifier {
+    fn notify(_order_id: u64, _buyer: str) {
+        // TODO(Step 2)
+    }
+}
+
+pub layer SlowNotifier(delay_ms: i64): Notifier needs { std.tasks.Tasks } {
+    fn notify(_order_id: u64, _buyer: str) fails { std.tasks.Cancelled } {
+        // TODO(Step 2)
+    }
+}
+
+pub fn notify_with_timeout(order_id: u64, buyer: str, timeout_ms: i64) -> bool
+    needs { Notifier, std.tasks.Tasks } {
+    // TODO(Step 2)
+    false
+}

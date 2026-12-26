@@ -4,3 +4,4 @@
 /03-config/*/config.out.json
 /04-todo/*/tasks.json
 /08-download/*/book-*.json
+/20-bookstore/*/bookstore.db*

@@ -1,0 +1,5 @@
+[
+  { "id": 1, "title": "深入浅出 Blood", "price_cents": 6800, "stock": 1 },
+  { "id": 2, "title": "并发编程实战", "price_cents": 8900, "stock": 5 },
+  { "id": 3, "title": "SQLite 权威指南", "price_cents": 5900, "stock": 2 }
+]

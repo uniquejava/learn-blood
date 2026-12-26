@@ -1,0 +1,173 @@
+namespace lesson20
+
+priv fn seed(mut db: bsqlite.Database) -> u64 needs { std.sys.Fs }
+    fails { bsqlite.Error, std.sys.IoError, std.Malformed, StoreError } {
+    init_schema(mut db)?
+    import_catalog(mut db, std.sys.Fs.read_text("catalog.json")?)?
+}
+
+@tag("step1")
+test "import preserves Chinese titles, prices and stock in id order" {
+    provide { std.sys.Host } {
+        let db = bsqlite.Database.open_memory_rw()?
+        defer bsqlite.Database.close(move db)
+        assert seed(mut db)? == 3
+        let books = list_books(mut db)?
+        assert books.len() == 3
+        assert books[0].id == 1 && books[0].title == "深入浅出 Blood"
+        assert books[0].price_cents == 6800 && books[0].stock == 1
+        assert books[1].title == "并发编程实战" && books[1].stock == 5
+        assert get_book(mut db, 3)?.title == "SQLite 权威指南"
+        assert (try get_book(mut db, 99)) is .Err(.NotFound)
+    }
+}
+
+@tag("step1")
+test "a bad row rolls back earlier upserts in the same catalog" {
+    provide { std.sys.MemFs } {
+        let db = bsqlite.Database.open_memory_rw()?
+        defer bsqlite.Database.close(move db)
+        init_schema(mut db)?
+        let original = r#"[{"id":1,"title":"O'Reilly","price_cents":1200,"stock":3}]"#
+        assert import_catalog(mut db, original)? == 1
+        assert get_book(mut db, 1)?.title == "O'Reilly"
+        assert (try import_catalog(mut db, "[")) is .Err(.BadJson(_))
+        let update = r#"[{"id":1,"title":"New","price_cents":2400,"stock":2}]"#
+        assert import_catalog(mut db, update)? == 1
+        let invalid = r#"[{"id":1,"title":"Old","price_cents":1200,"stock":3},{"id":2,"title":"Too big","price_cents":9223372036854775808,"stock":1}]"#
+        assert (try import_catalog(mut db, invalid)) is .Err(.Db(.IntegerOverflow))
+        let books = list_books(mut db)?
+        assert books.len() == 1 && books[0].title == "New" && books[0].stock == 2
+    }
+}
+
+@tag("step1")
+test "failure after deduction rolls back stock and leaves no order" {
+    provide { std.sys.Host } {
+        let db = bsqlite.Database.open_memory_rw()?
+        defer bsqlite.Database.close(move db)
+        let _ = seed(mut db)?
+        let req = OrderRequest { book_id: 2, buyer: "O'Reilly" }
+        assert (try reserve_and_record(mut db, req, 0, true)) is .Err(.Db(.Io))
+        assert get_book(mut db, 2)?.stock == 5
+        assert db.query("SELECT id FROM orders")?.is_empty()
+        let receipt = reserve_and_record(mut db, req, 0, false)?
+        assert receipt.order_id == 1 && receipt.total_cents == 8900 && !receipt.notified
+        assert get_book(mut db, 2)?.stock == 4
+        assert db.query_params("SELECT id FROM orders WHERE buyer = ? AND total_cents = 8900",
+            [bsqlite.OwnedVal.text(req.buyer)])?.len() == 1
+    }
+}
+
+@tag("step2")
+test "shipping policies agree at the threshold and differ below it" {
+    provide { StandardShipping } {
+        assert Shipping.fee_cents(7999) == 1000
+        assert Shipping.fee_cents(8000) == 0
+        assert Shipping.fee_cents(8900) == 0
+    }
+    provide { FreeShipping } {
+        assert Shipping.fee_cents(6800) == 0
+    }
+}
+
+@tag("step2")
+test "a fast notifier completes and a slow one cancels promptly" {
+    provide { std.tasks.PoolTasks, FastNotifier } {
+        assert notify_with_timeout(1, "Alice", 100)
+    }
+    provide { std.tasks.PoolTasks, SlowNotifier(200) } {
+        let start = std.perf.now_ns()
+        assert !notify_with_timeout(2, "Bob", 25)
+        let elapsed_ms = (std.perf.now_ns() - start) / 1000000
+        assert elapsed_ms >= 10 && elapsed_ms < 180
+    }
+}
+
+priv fn seeded_database() -> std.sync.Shared<std.sync.Mutex<bsqlite.Database>> needs { std.sys.Fs }
+    fails { bsqlite.Error, std.sys.IoError, std.Malformed, StoreError } {
+    let conn = bsqlite.Database.open_memory_rw()?
+    errdefer bsqlite.Database.close(move conn)
+    let _ = seed(mut conn)?
+    std.sync.Shared.new_mutex(move conn)
+}
+
+@tag("step3")
+test "HTTP loopback lists books, creates an order and rejects a second order" {
+    provide { std.sys.Host, std.tasks.PoolTasks, StandardShipping, FastNotifier } {
+        let db = seeded_database()?
+        defer std.sync.Shared.release_mutex_with(move db, { move conn => bsqlite.Database.close(move conn) })
+        provide { LiveBookstore(db, 100), BookstoreApi.Http.App, http.Call.Loopback } {
+            let api = BookstoreApi.Http.Client { base: "http://local" }
+            assert api.list()?.len() == 3
+            assert api.get(1)?.title == "深入浅出 Blood"
+            assert (try api.get(99)) is .Err(.Response { status: 404, .. })
+            let missing = OrderRequest { book_id: 99, buyer: "Alice" }
+            assert (try api.create_order(missing)) is .Err(.Response { status: 404, .. })
+            let req = OrderRequest { book_id: 1, buyer: "Alice" }
+            let receipt = api.create_order(req)?
+            assert receipt.order_id == 1 && receipt.book_id == 1 && receipt.buyer == "Alice"
+            assert receipt.total_cents == 7800 && receipt.notified
+            assert (try api.create_order(req)) is .Err(.Response { status: 409, .. })
+            assert api.get(1)?.stock == 0
+        }
+    }
+}
+
+@tag("step3")
+test "two buyers race for the last copy and only one order commits" {
+    provide { std.sys.Host, std.tasks.PoolTasks, StandardShipping, FastNotifier } {
+        let db = seeded_database()?
+        defer std.sync.Shared.release_mutex_with(move db, { move conn => bsqlite.Database.close(move conn) })
+        let succeeded: u64 = 0
+        let rejected: u64 = 0
+        let results = race_last_copy(db)
+        for result in move results {
+            match result {
+                .Ok(receipt) => {
+                    assert receipt.total_cents == 7800 && receipt.notified
+                    assert receipt.buyer == "Alice" || receipt.buyer == "Bob"
+                    succeeded += 1
+                },
+                .Err(.OutOfStock) => rejected += 1,
+                .Err(err) => fail err,
+            }
+        }
+        assert succeeded == 1 && rejected == 1
+        std.sync.Shared.with_mutex(db) { mut conn =>
+            assert get_book(mut conn, 1)?.stock == 0
+            assert conn.query("SELECT id FROM orders")?.len() == 1
+        }
+    }
+}
+
+// A notifier must be able to acquire the same mutex and see the committed order.
+priv layer ProbeNotifier(db: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>): Notifier {
+    fn notify(order_id: u64, _buyer: str) {
+        let ready = std.sync.Shared.try_with_mutex(db) { mut conn =>
+            !conn.is_in_transaction() && conn.last_insert_rowid().to_u64() == order_id
+        }
+        assert ready == .Some(true)
+    }
+}
+
+@tag("step3")
+test "notification runs after unlock and timeout keeps the committed order" {
+    provide { std.sys.Host, std.tasks.PoolTasks, FreeShipping } {
+        let db = seeded_database()?
+        defer std.sync.Shared.release_mutex_with(move db, { move conn => bsqlite.Database.close(move conn) })
+        let req = OrderRequest { book_id: 3, buyer: "Bob" }
+        provide { ProbeNotifier(db) } {
+            let receipt = place_order(db, req, 250, false)?
+            assert receipt.notified && receipt.total_cents == 5900
+        }
+        provide { SlowNotifier(200) } {
+            let receipt = place_order(db, req, 25, false)?
+            assert !receipt.notified && receipt.order_id == 2
+        }
+        std.sync.Shared.with_mutex(db) { mut conn =>
+            assert get_book(mut conn, 3)?.stock == 0
+            assert conn.query("SELECT id FROM orders")?.len() == 2
+        }
+    }
+}

@@ -1,0 +1,9 @@
+namespace lesson15
+
+pub fn main() {
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let t = fork { 21u64 * 2 }
+        }
+    }
+}

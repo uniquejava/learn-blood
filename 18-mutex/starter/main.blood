@@ -1,0 +1,20 @@
+namespace lesson18
+
+// TODO(Step 3): Show both reports for two withdrawals of 80 from 100.
+priv fn demo() needs { std.tasks.Tasks, std.sys.Stdio } fails { std.sys.IoError } {}
+
+// TODO(Step 3): Check and print both reports for the two- and ten-client cases.
+priv fn compare() needs { std.tasks.Tasks, std.sys.Stdio } fails { std.sys.IoError } {}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    provide { std.tasks.PoolTasks } {
+        let mode = std.sys.Env.arg(0) ?? "demo"
+        if mode == "demo" { demo()? }
+        else if mode == "compare" { compare()? }
+        else {
+            std.sys.Stdio.eprintln("blood run -- [demo|compare]")
+            return 2
+        }
+        0
+    }
+}

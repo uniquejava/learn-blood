@@ -1,0 +1,21 @@
+namespace lesson15
+
+// TODO(Step 3): Print the pool width and all three sums for batches(1000, 64).
+priv fn demo() needs { std.tasks.Tasks, std.sys.Stdio } fails { std.sys.IoError } {}
+
+// TODO(Step 3): Check and print all three sums for batches(1000000, 64) with a bound of 4.
+priv fn compare() needs { std.tasks.Tasks, std.sys.Stdio } fails { std.sys.IoError } {}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Threads, std.sys.Stdio } fails { std.sys.IoError } {
+    let mode = std.sys.Env.arg(0) ?? "demo"
+    provide { std.tasks.PoolTasks } {
+        if mode == "demo" { demo()? }
+        else if mode == "compare" { compare()? }
+        else if mode == "bench" { benchmark()? }
+        else {
+            std.sys.Stdio.eprintln("blood run -- [demo|compare|bench]")
+            return 2
+        }
+    }
+    0
+}

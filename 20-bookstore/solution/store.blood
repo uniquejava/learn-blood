@@ -1,0 +1,85 @@
+namespace lesson20
+
+pub fn init_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS books(id INTEGER PRIMARY KEY, title TEXT NOT NULL, price_cents INTEGER NOT NULL, stock INTEGER NOT NULL)")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, book_id INTEGER NOT NULL, buyer TEXT NOT NULL, total_cents INTEGER NOT NULL)")?
+}
+
+// SQLite INTEGER is signed, including when a value comes from JSON.
+priv fn integer(value: u64) -> bsqlite.OwnedVal fails { bsqlite.Error } {
+    if value > std.i64.MAX.to_u64() { fail .IntegerOverflow }
+    .Int(value.to_i64())
+}
+
+pub fn import_catalog(mut db: bsqlite.Database, json_text: str) -> u64
+    needs { std.sys.Fs } fails { StoreError } {
+    let books = std.json.decode<Vec<Book>>(json_text) catch { err => fail .BadJson(err) }
+    db.transaction { mut tx =>
+        for book in books {
+            let _ = tx.exec_params("INSERT OR REPLACE INTO books(id, title, price_cents, stock) VALUES (?, ?, ?, ?)",
+                [integer(book.id)?, bsqlite.OwnedVal.text(book.title), integer(book.price_cents)?, integer(book.stock)?])?
+        }
+        books.len()
+    } catch { err => fail .Db(err) }
+}
+
+priv fn number(rows: bsqlite.RowSet, row: u64, col: u64) -> u64 fails { bsqlite.Error } {
+    let .Some(cell) = rows.cell(row, col) else { fail .Mismatch }
+    let value = cell.as_i64() ?? fail .Mismatch
+    if value < 0 { fail .Mismatch }
+    value.to_u64()
+}
+
+priv fn read_book(rows: bsqlite.RowSet, row: u64) -> Book fails { bsqlite.Error } {
+    let .Some(title) = rows.cell(row, 1) else { fail .Mismatch }
+    Book {
+        id: number(rows, row, 0)?,
+        title: title.as_str() ?? fail .Mismatch,
+        price_cents: number(rows, row, 2)?,
+        stock: number(rows, row, 3)?,
+    }
+}
+
+pub fn list_books(mut db: bsqlite.Database) -> Vec<Book> needs { std.sys.Fs } fails { StoreError } {
+    try {
+        let rows = db.query("SELECT id, title, price_cents, stock FROM books ORDER BY id ASC")?
+        let books: Vec<Book> = []
+        for i in 0..rows.len() { books.push(read_book(rows, i)?) }
+        books
+    } catch { err => fail .Db(err) }
+}
+
+pub fn get_book(mut db: bsqlite.Database, id: u64) -> Book needs { std.sys.Fs } fails { StoreError } {
+    if id > std.i64.MAX.to_u64() { fail .NotFound }
+    let rows = db.query_params("SELECT id, title, price_cents, stock FROM books WHERE id = ?",
+        [.Int(id.to_i64())]) catch { err => fail .Db(err) }
+    if rows.is_empty() { fail .NotFound }
+    read_book(rows, 0) catch { err => fail .Db(err) }
+}
+
+// Keep domain rejections distinct from SQL errors across the transaction boundary.
+priv struct Rejected { reason: StoreError }
+
+pub fn reserve_and_record(mut db: bsqlite.Database, req: OrderRequest, shipping_cents: u64,
+    fail_after_deduct: bool) -> OrderReceipt needs { std.sys.Fs } fails { StoreError } {
+    db.transaction { mut tx =>
+        let book = get_book(mut tx, req.book_id) catch { reason => fail Rejected { reason } }
+        if book.stock == 0 { fail Rejected { reason: .OutOfStock } }
+        let changed = tx.exec_params("UPDATE books SET stock = stock - 1 WHERE id = ? AND stock > 0",
+            [integer(book.id)?])?
+        if changed == 0 { fail Rejected { reason: .OutOfStock } }
+        if fail_after_deduct { fail bsqlite.Error.Io }
+
+        if shipping_cents > std.i64.MAX.to_u64() - book.price_cents { fail bsqlite.Error.IntegerOverflow }
+        let total_cents = book.price_cents + shipping_cents
+        let _ = tx.exec_params("INSERT INTO orders(book_id, buyer, total_cents) VALUES (?, ?, ?)",
+            [integer(book.id)?, bsqlite.OwnedVal.text(req.buyer), integer(total_cents)?])?
+        OrderReceipt {
+            order_id: tx.last_insert_rowid().to_u64(), book_id: book.id, title: book.title,
+            buyer: req.buyer.clone(), total_cents, notified: false,
+        }
+    } catch {
+        Rejected { reason } => fail reason,
+        err => fail .Db(err),
+    }
+}

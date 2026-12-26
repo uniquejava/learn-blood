@@ -1,0 +1,57 @@
+namespace lesson17
+
+@tag("step1")
+test "a full channel returns each rejected ID" {
+    let (accepted, overflow) = bounded_probe(2, 5)
+    assert accepted == [1, 2]
+    assert overflow == [3, 4, 5]
+}
+
+@tag("step1")
+test "closing a partially filled channel preserves FIFO order" {
+    let (accepted, overflow) = bounded_probe(4, 2)
+    assert accepted == [1, 2]
+    assert overflow.is_empty()
+}
+
+@tag("step2")
+test "the writer saves every book with its own body" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let stats = run_pipeline(12, 2, 2, 0)?
+        assert stats.written == 12
+        assert std.sys.Fs.list(".")?.len() == 12
+        for id in 1..=12 {
+            assert std.sys.Fs.read_text("book-$id.txt")? == "book #$id"
+        }
+    }
+}
+
+@tag("step2")
+test "an empty pipeline creates no files" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let stats = run_pipeline(0, 2, 2, 0)?
+        assert stats.written == 0 && stats.max_in_flight == 0
+        assert std.sys.Fs.list(".")?.is_empty()
+    }
+}
+
+@tag("step2")
+test "a slow writer bounds queued, sending and writing pages" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let stats = run_pipeline(12, 2, 2, 10)?
+        assert stats.written == 12
+        assert stats.max_in_flight > 0 && stats.max_in_flight <= 5
+    }
+}
+
+@tag("step2")
+test "a write error reaches the caller even with bounded queues" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("book-1.txt")?
+        let result = try run_pipeline(12, 2, 1, 0)
+        match result {
+            .Ok(_) => assert false,
+            .Err(err) => assert err.kind == .IsDir,
+        }
+    }
+}

@@ -22,7 +22,8 @@ for lesson in [0-9][0-9]-*; do
         cd "$lesson/starter"
         case "$lesson" in
             03-config) test -f config.json ;;
-            05-client|06-api|07-sqlite|08-download) test -f package.lock ;;
+            05-client|06-api|07-sqlite|08-download|16-io-concurrency) test -f package.lock ;;
+            20-bookstore) test -f package.lock && test -f catalog.json ;;
         esac
         blood check
         blood test --list

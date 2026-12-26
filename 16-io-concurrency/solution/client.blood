@@ -1,0 +1,62 @@
+namespace lesson16
+
+@derive(std.Json)
+pub struct Book { id: u64, title: str }
+
+pub enum FetchError {
+    Http(http.ClientError),
+    BadStatus(u16),
+    BadJson(std.json.Bad),
+}
+
+priv fn request(base: str, id: u64) -> http.ClientRequest {
+    http.ClientRequest.get("$base/books/$id")
+        .with_timeout(http.ClientTimeout { total_ms: 5000 })
+        .with_max_response_bytes(65536)
+}
+
+priv fn decode_book(move result: Result<http.ClientResponse, http.ClientError>) -> Book fails { FetchError } {
+    let response = match result {
+        .Ok(value) => value,
+        .Err(err) => fail .Http(err),
+    }
+    if response.status != 200 { fail .BadStatus(response.status) }
+    let body = response.text() catch { err => fail .Http(err) }
+    std.json.decode<Book>(body) catch { err => fail .BadJson(err) }
+}
+
+priv fn fetch_one(base: str, id: u64) -> Book needs { http.Client } fails { FetchError } {
+    decode_book(try http.Client.execute(request(base, id)))?
+}
+
+pub fn fetch_serial(base: str, ids: Vec<u64>) -> Vec<Book> needs { http.Client } fails { FetchError } {
+    let books: Vec<Book> = []
+    for id in ids { books.push(fetch_one(base, id)?) }
+    books
+}
+
+pub fn fetch_reactor(base: str, ids: Vec<u64>, max_in_flight: u64) -> Vec<Book>
+    needs { http.Client } fails { FetchError } {
+    let requests: Vec<http.ClientRequest> = []
+    for id in ids { requests.push(request(base, id)) }
+    let results = http.Client.execute_all(requests.view_of(), max_in_flight)
+    let books: Vec<Book> = []
+    for result in move results { books.push(decode_book(move result)?) }
+    books
+}
+
+pub fn fetch_tasks(base: str, ids: Vec<u64>, max_in_flight: u64) -> Vec<Book>
+    needs { std.tasks.Tasks, http.Client } fails { FetchError } {
+    let limit = if max_in_flight == 0 { http.CLIENT_DEFAULT_BATCH_MAX_IN_FLIGHT } else { max_in_flight }
+    let results = std.tasks.for_n_bounded<Result<Book, FetchError>>(ids.len(), limit) { i =>
+        try fetch_one(base, ids[i])
+    }
+    let books: Vec<Book> = []
+    for result in move results {
+        match result {
+            .Ok(book) => books.push(move book),
+            .Err(err) => fail err,
+        }
+    }
+    books
+}

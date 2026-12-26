@@ -1,0 +1,116 @@
+namespace lesson18
+
+priv struct Account { balance: u64, log: Vec<u64> }
+
+@derive(Copy)
+priv struct InsufficientFunds { requested: u64, available: u64 }
+
+@derive(Copy)
+priv struct LedgerReport { succeeded: u64, rejected: u64, balance: u64, entries: u64 }
+
+priv fn withdraw(mut acc: Account, amount: u64) fails { InsufficientFunds } {
+    if acc.balance < amount {
+        fail InsufficientFunds { requested: amount, available: acc.balance }
+    }
+    acc.balance -= amount
+    acc.log.push(amount)
+}
+
+priv fn count_results(move tasks: Vec<std.tasks.Task<bool, std.tasks.NoError>>) -> (u64, u64)
+    needs { std.tasks.Tasks } {
+    let succeeded: u64 = 0
+    let rejected: u64 = 0
+    for task in move tasks {
+        if std.tasks.Task.join_ok(move task) { succeeded += 1 }
+        else { rejected += 1 }
+    }
+    (succeeded, rejected)
+}
+
+priv fn run_mutex(initial: u64, amounts: Vec<u64>) -> LedgerReport needs { std.tasks.Tasks } {
+    let account = std.sync.Shared.new_mutex(Account { balance: initial, log: [] })
+    let (succeeded, rejected) = scope {
+        let tasks: Vec<std.tasks.Task<bool, std.tasks.NoError>> = []
+        for amount in amounts {
+            let task = fork {
+                let shared = std.sync.Shared.share(account)
+                // A failed withdrawal leaves the lock before we inspect the result.
+                let result = try {
+                    std.sync.Shared.with_mutex(shared) { mut acc => withdraw(mut acc, amount)? }
+                }
+                std.sync.Shared.release_mutex(move shared)
+                result.is_ok()
+            }
+            tasks.push(move task)
+        }
+        count_results(move tasks)
+    }
+    let acc = match std.sync.Shared.try_unwrap_mutex(move account) {
+        .Ok(acc) => acc,
+        .Err(shared) => {
+            std.sync.Shared.release_mutex(move shared)
+            assert false
+        },
+    }
+    LedgerReport { succeeded, rejected, balance: acc.balance, entries: acc.log.len() }
+}
+
+priv struct TransferReq { amount: u64, reply: std.sync.Sink<bool> }
+
+priv fn release_request(move req: TransferReq) {
+    std.sync.Sink.release(move req.reply)
+}
+
+priv fn serve(requests: std.sync.Channel<TransferReq>, initial: u64) -> Account {
+    let acc = Account { balance: initial, log: [] }
+    loop {
+        let req = requests.recv() catch { std.sync.ChannelClosed {} => break }
+        let result = try withdraw(mut acc, req.amount)
+        let sent = req.reply.send(result.is_ok())
+        release_request(move req)
+        assert sent.is_ok()
+    }
+    acc
+}
+
+priv fn request(move tx: std.sync.Sink<TransferReq>, amount: u64) -> bool {
+    let reply = std.sync.Channel.new<bool>(1)
+    let req = TransferReq { amount, reply: reply.sink() }
+    match tx.send(move req) {
+        .Ok(()) => (),
+        .Err(.Full { item }) => release_request(move item),
+        .Err(.Closed { item }) => release_request(move item),
+    }
+    std.sync.Sink.release(move tx)
+    let result = try reply.recv()
+    std.sync.Channel.release(move reply)
+    match result {
+        .Ok(ok) => ok,
+        .Err(_) => assert false,
+    }
+}
+
+priv fn run_actor(initial: u64, amounts: Vec<u64>) -> LedgerReport needs { std.tasks.Tasks } {
+    let requests = std.sync.Channel.new<TransferReq>(1)
+    let report = scope {
+        let owner = fork { serve(requests, initial) }
+        let req_tx = requests.sink()
+        let (succeeded, rejected) = scope {
+            let tasks: Vec<std.tasks.Task<bool, std.tasks.NoError>> = []
+            for amount in amounts {
+                let task = fork {
+                    let tx = std.sync.Sink.share(req_tx)
+                    request(move tx, amount)
+                }
+                tasks.push(move task)
+            }
+            count_results(move tasks)
+        }
+        // Closing the last sink lets the owner return even when there were no clients.
+        std.sync.Sink.release(move req_tx)
+        let acc = std.tasks.Task.join_ok(move owner)
+        LedgerReport { succeeded, rejected, balance: acc.balance, entries: acc.log.len() }
+    }
+    std.sync.Channel.close_drain(move requests) { move req => release_request(move req) }
+    report
+}

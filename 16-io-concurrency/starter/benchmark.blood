@@ -1,0 +1,36 @@
+namespace lesson16
+
+priv fn book_ids(count: u64) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    for i in 0..count { ids.push(i + 1) }
+    ids
+}
+
+priv fn verify(books: Vec<Book>, count: u64) {
+    assert books.len() == count
+    for i in 0..count {
+        assert books[i].id == i + 1 && books[i].title == "Book #${i + 1}"
+    }
+}
+
+priv fn elapsed_ms(start: u64) -> u64 {
+    (std.perf.now_ns() - start) / 1000000
+}
+
+priv fn measure(label: str, fetch: () -> Result<Vec<Book>, FetchError>) -> str fails { FetchError } {
+    let start = std.perf.now_ns()
+    let books = fetch()?
+    let ms = elapsed_ms(start)
+    verify(books, 16)
+    "$label ${ms}ms\n"
+}
+
+priv fn benchmark(base: str) -> str needs { http.Client, std.tasks.Tasks } fails { FetchError } {
+    let ids = book_ids(16)
+    let output = "requests=16 delay_ms=40 width=${std.tasks.Tasks.width()}\n"
+    output.push(measure("serial", { => try fetch_serial(base, ids) })?)
+    output.push(measure("reactor max=4", { => try fetch_reactor(base, ids, 4) })?)
+    output.push(measure("reactor max=16", { => try fetch_reactor(base, ids, 16) })?)
+    output.push(measure("tasks max=16", { => try fetch_tasks(base, ids, 16) })?)
+    output
+}

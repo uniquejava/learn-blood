@@ -1,0 +1,55 @@
+namespace lesson18
+
+@tag("step1")
+test "the mutex allows only one withdrawal of 80 from 100" {
+    provide { std.tasks.PoolTasks } {
+        let report = run_mutex(100, [80, 80])
+        assert report.succeeded == 1 && report.rejected == 1
+        assert report.balance == 20 && report.entries == 1
+    }
+}
+
+@tag("step1")
+test "the mutex allows five of ten withdrawals of 20" {
+    provide { std.tasks.PoolTasks } {
+        let report = run_mutex(100, Vec.filled<u64>(10, 20))
+        assert report.succeeded == 5 && report.rejected == 5
+        assert report.balance == 0 && report.entries == 5
+    }
+}
+
+@tag("step1")
+test "a failed withdrawal unlocks the mutex for the next caller" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let report = run_mutex(100, [150, 40])
+        assert report.succeeded == 1 && report.rejected == 1
+        assert report.balance == 60 && report.entries == 1
+    }
+}
+
+@tag("step2")
+test "the actor allows only one withdrawal of 80 from 100" {
+    provide { std.tasks.PoolTasks } {
+        let report = run_actor(100, [80, 80])
+        assert report.succeeded == 1 && report.rejected == 1
+        assert report.balance == 20 && report.entries == 1
+    }
+}
+
+@tag("step2")
+test "the actor allows five of ten withdrawals of 20" {
+    provide { std.tasks.PoolTasks } {
+        let report = run_actor(100, Vec.filled<u64>(10, 20))
+        assert report.succeeded == 5 && report.rejected == 5
+        assert report.balance == 0 && report.entries == 5
+    }
+}
+
+@tag("step2")
+test "the actor returns the untouched account when no clients send requests" {
+    provide { std.tasks.PoolTasks } {
+        let report = run_actor(100, [])
+        assert report.succeeded == 0 && report.rejected == 0
+        assert report.balance == 100 && report.entries == 0
+    }
+}

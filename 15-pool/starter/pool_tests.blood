@@ -1,0 +1,63 @@
+namespace lesson15
+
+@tag("step1")
+test "scope accepts an empty input" {
+    provide { std.tasks.PoolTasks } {
+        assert sum_scope([]) == 0
+    }
+}
+
+@tag("step1")
+test "scope sums uneven chunks across a wrap" {
+    provide { std.tasks.PoolTasks } {
+        assert sum_scope(batches(161, 4)) == 3380 + 65
+    }
+}
+
+@tag("step1")
+test "scope joins all 64 tasks on the pool" {
+    provide { std.tasks.PoolTasks } {
+        assert sum_scope(batches(1000000, 64)) == 33800000
+    }
+}
+
+@tag("step1")
+test "scope joins all 64 tasks with deterministic scheduling" {
+    provide { std.tasks.Tasks.Deterministic } {
+        assert sum_scope(batches(1000, 64)) == 33800
+    }
+}
+
+@tag("step2")
+test "par_map matches the serial sum on uneven chunks" {
+    provide { std.tasks.PoolTasks } {
+        let chunks = batches(161, 4)
+        assert sum_par_map(chunks) == sum_serial(chunks)
+    }
+}
+
+@tag("step2")
+test "par_map matches the serial sum on 64 chunks" {
+    provide { std.tasks.PoolTasks } {
+        let chunks = batches(1000000, 64)
+        assert sum_par_map(chunks) == sum_serial(chunks)
+    }
+}
+
+@tag("step2")
+test "bounded workers process every chunk at limits 1, 4 and 64" {
+    provide { std.tasks.PoolTasks } {
+        let chunks = batches(1000, 64)
+        let limits: Vec<u64> = [1, 4, 64]
+        for limit in limits {
+            assert sum_bounded(chunks, limit) == 33800
+        }
+    }
+}
+
+@tag("step2")
+test "bounded workers accept an empty input" {
+    provide { std.tasks.PoolTasks } {
+        assert sum_bounded([], 4) == 0
+    }
+}

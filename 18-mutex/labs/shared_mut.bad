@@ -1,0 +1,14 @@
+namespace lesson18
+
+priv struct Account { balance: u64, log: Vec<u64> }
+
+pub fn main() {
+    provide { std.tasks.PoolTasks } {
+        let acc = Account { balance: 100, log: [] }
+        scope {
+            let t = fork { acc.balance -= 80 }
+            std.tasks.Task.join_ok(move t)
+        }
+        assert acc.balance == 20
+    }
+}

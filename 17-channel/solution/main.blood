@@ -1,0 +1,42 @@
+namespace lesson17
+
+priv fn show_probe() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let (accepted, overflow) = bounded_probe(2, 5)
+    std.sys.Stdio.write_out("probe accepted=${accepted.len()} overflow=${overflow.len()}\n")?
+}
+
+priv fn demo() needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    show_probe()?
+    let stats = run_pipeline(12, 2, 2, 10)?
+    let bounded = stats.max_in_flight <= 5
+    std.sys.Stdio.write_out("written=${stats.written} cap=2 max_in_flight=${stats.max_in_flight} bounded=$bounded\n")?
+}
+
+priv fn compare() needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    show_probe()?
+    let stats = run_pipeline(12, 2, 2, 10)?
+    assert stats.written == 12 && stats.max_in_flight <= 5
+    std.sys.Stdio.write_out("pipeline total=12 workers=2 cap=2 written=${stats.written} bounded=true\n")?
+}
+
+priv fn backpressure() needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let capacities: Vec<u64> = [2, 12]
+    for cap in capacities {
+        let stats = run_pipeline(12, 2, cap, 15)?
+        std.sys.Stdio.write_out("cap=$cap written=${stats.written} max_in_flight=${stats.max_in_flight}\n")?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let mode = std.sys.Env.arg(0) ?? "demo"
+        if mode == "demo" { demo()? }
+        else if mode == "compare" { compare()? }
+        else if mode == "backpressure" { backpressure()? }
+        else {
+            std.sys.Stdio.eprintln("blood run -- [demo|compare|backpressure]")
+            return 2
+        }
+        0
+    }
+}

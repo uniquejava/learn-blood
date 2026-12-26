@@ -1,0 +1,91 @@
+namespace lesson16
+
+@tag("step1")
+test "serial returns books in request order" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/books/1", 200, r#"{"id":1,"title":"One"}"#)
+        http.ClientStubCtrl.on_get("/books/3", 200, r#"{"id":3,"title":"Three"}"#)
+        let books = fetch_serial("http://local", [3, 1])?
+        assert books.len() == 2
+        assert books[0].id == 3 && books[0].title == "Three"
+        assert books[1].id == 1 && books[1].title == "One"
+    }
+}
+
+@tag("step1")
+test "serial checks status before decoding" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/books/9", 404, "missing")
+        assert (try fetch_serial("http://local", [9])) is .Err(.BadStatus(404))
+    }
+}
+
+@tag("step1")
+test "serial rejects invalid JSON" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/books/2", 200, "{")
+        assert (try fetch_serial("http://local", [2])) is .Err(.BadJson(_))
+    }
+}
+
+@tag("step2")
+test "reactor preserves order and duplicates across batches" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/books/2", 200, r#"{"id":2,"title":"Two"}"#)
+        http.ClientStubCtrl.on_get("/books/7", 200, r#"{"id":7,"title":"Seven"}"#)
+        let books = fetch_reactor("http://local", [7, 2, 7], 2)?
+        assert books.len() == 3
+        assert books[0].title == "Seven" && books[1].title == "Two" && books[2].id == 7
+    }
+}
+
+@tag("step2")
+test "reactor propagates status, JSON and transport errors" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/books/1", 200, r#"{"id":1,"title":"One"}"#)
+        http.ClientStubCtrl.on_get("/books/2", 503, "busy")
+        http.ClientStubCtrl.on_get("/books/3", 200, "{")
+        http.ClientStubCtrl.on_error(.Get, .Exact { path: "/books/4" }, .Cancelled)
+        assert (try fetch_reactor("http://local", [1, 2], 2)) is .Err(.BadStatus(503))
+        assert (try fetch_reactor("http://local", [3], 1)) is .Err(.BadJson(_))
+        assert (try fetch_reactor("http://local", [4], 1)) is .Err(.Http(_))
+    }
+}
+
+priv fn check_loopback(base: str) -> bool needs { http.Client, std.tasks.Tasks } fails { FetchError } {
+    let ids: Vec<u64> = [8, 1, 6, 3, 4, 7, 2, 5]
+    let reactor = fetch_reactor(base, ids, 4)?
+    let tasks = fetch_tasks(base, ids, 3)?
+    if reactor.len() != ids.len() || tasks.len() != ids.len() { return false }
+    for i in 0..ids.len() {
+        if reactor[i].id != ids[i] || reactor[i].title != "Book #${ids[i]}" { return false }
+        if tasks[i].id != ids[i] || tasks[i].title != "Book #${ids[i]}" { return false }
+    }
+    let reply = http.Client.get("$base/books/12") catch { err => fail .Http(err) }
+    reply.status == 200 && reply.headers.get("connection") == .Some("close")
+        && reply.headers.get("content-length") == .Some("${reply.bytes().len()}")
+        && (reply.text() catch { err => fail .Http(err) }) == r#"{"id":12,"title":"Book #12"}"#
+}
+
+@tag("step2")
+test "reactor and tasks fetch eight books over loopback" {
+    provide { std.sys.Host, LocalBooks } {
+        let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+        provide { http.Client.Reactor(config) } {
+            assert with_server<bool>(5, { base => try check_loopback(base) })?
+        }
+    }
+}
+
+@tag("step2")
+test "tasks propagate a real 404 and release the server" {
+    provide { std.sys.Host, LocalBooks } {
+        let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+        provide { http.Client.Reactor(config) } {
+            let missing = with_server<bool>(5, { base =>
+                .Ok((try fetch_tasks("$base/missing", [1, 2], 2)) is .Err(.BadStatus(404)))
+            })?
+            assert missing
+        }
+    }
+}

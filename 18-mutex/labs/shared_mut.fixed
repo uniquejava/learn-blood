@@ -1,0 +1,20 @@
+namespace lesson18
+
+priv struct Account { balance: u64, log: Vec<u64> }
+
+pub fn main() {
+    provide { std.tasks.PoolTasks } {
+        let account = std.sync.Shared.new_mutex(Account { balance: 100, log: [] })
+        scope {
+            let t = fork {
+                let shared = std.sync.Shared.share(account)
+                std.sync.Shared.with_mutex(shared) { mut acc => acc.balance -= 80 }
+                std.sync.Shared.release_mutex(move shared)
+            }
+            std.tasks.Task.join_ok(move t)
+        }
+        let balance = std.sync.Shared.with_mutex(account) { mut acc => acc.balance }
+        assert balance == 20
+        std.sync.Shared.release_mutex(move account)
+    }
+}

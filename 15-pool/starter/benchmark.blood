@@ -1,0 +1,40 @@
+namespace lesson15
+
+// Consume the input in every mode so the timer includes its release.
+priv fn run_once(mode: str, move chunks: Vec<Vec<u64>>) -> u64 needs { std.sys.Threads, std.tasks.Tasks } {
+    if mode == "serial" { sum_serial(chunks) }
+    else if mode == "threads64" { sum_threads(move chunks) }
+    else if mode == "pool_scope" { sum_scope(chunks) }
+    else {
+        assert mode == "pool_par_map"
+        sum_par_map(chunks)
+    }
+}
+
+priv fn measure(mode: str) -> u64 needs { std.sys.Threads, std.tasks.Tasks } {
+    let chunks = batches(1000000, 64)
+    let start = std.perf.now_ns()
+    let total = run_once(mode, move chunks).black_box()
+    let elapsed = std.perf.now_ns() - start
+    assert total == 33800000
+    elapsed
+}
+
+priv fn benchmark() needs { std.sys.Threads, std.tasks.Tasks, std.sys.Stdio } fails { std.sys.IoError } {
+    let modes: Vec<str> = ["serial", "threads64", "pool_scope", "pool_par_map"]
+    let times: Vec<Vec<u64>> = [[], [], [], []]
+    for round in 0..25 {
+        for offset in 0..modes.len() {
+            let i = (round + offset) % modes.len()
+            let ns = measure(modes[i])
+            if round >= 5 { times[i].push(ns) }
+        }
+    }
+    let width = std.tasks.Tasks.width()
+    std.sys.Stdio.write_out("N=1000000 chunks=64 width=$width sum=33800000 warmup=5 samples=20\nmode\tmedian_ns\n")?
+    for i in 0..modes.len() {
+        times[i].sort()
+        let median = (times[i][9] + times[i][10]) / 2
+        std.sys.Stdio.write_out("${modes[i]}\t$median\n")?
+    }
+}

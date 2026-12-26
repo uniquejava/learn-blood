@@ -1,0 +1,15 @@
+namespace lesson17
+
+priv struct Page { id: u64, body: str }
+
+@derive(Copy)
+priv struct PipelineStats { written: u64, max_in_flight: u64 }
+
+// TODO(Step 1): Collect full-channel returns, then close and drain the accepted IDs.
+priv fn bounded_probe(cap: u64, count: u64) -> (Vec<u64>, Vec<u64>) { ([], []) }
+
+// TODO(Step 2): Connect a producer, workers and a slow writer with two bounded channels.
+priv fn run_pipeline(total: u64, workers: u64, cap: u64, writer_delay_ms: u64) -> PipelineStats
+    needs { std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
+    PipelineStats { written: 0, max_in_flight: 0 }
+}

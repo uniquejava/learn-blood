@@ -1,0 +1,61 @@
+namespace lesson16
+
+priv layer Routes: http.Exchange {
+    fn routes(mut router: http.RouterBuilder) fails { http.RouteConflict } {
+        router.add_with_plan(.Get, "/books/{id}", 1, .Worker {})?
+    }
+
+    fn handle(_meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Reply(http.Response.status(404))
+    }
+}
+
+priv layer SlowBooks(delay_ms: i64): http.WorkerHandler needs { std.tasks.Tasks } {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if !(req.method() is .Get) { return .Reply(http.Response.status(404)) }
+        let parsed: Option<u64> = try std.num.parse_u64(req.param(0) ?? "")
+        let .Some(id) = parsed else {
+            return .Reply(http.Response.status(404))
+        }
+        std.tasks.sleep(std.time.millis(delay_ms)) catch {
+            std.tasks.Cancelled {} => return .Reply(http.Response.status(503)),
+        }
+        .Reply(http.Response.json(200, Book { id, title: "Book #$id" }))
+    }
+}
+
+priv fn with_server<T: std.Portable>(delay_ms: i64, run: str -> Result<T, FetchError>) -> T
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, http.Exchange,
+        http.PipeLane, http.SseHub, http.Ticker }
+    fails { std.sys.IoError, http.WorkerLimitExceeded, http.RouteConflict, FetchError } {
+    let pool = http.WorkerPool.new(http.WorkerConfig { workers: 16 })?
+    defer pool.release()
+    let (server, handle) = http.BoundServer.bind(http.ServerConfig {
+        addr: http.LOOPBACK, port: 0, config: http.Config { max_requests: 1 }, drain_ms: 500,
+    })?
+    defer handle.release()
+    provide { SlowBooks(delay_ms), http.WorkerLane.FromPool(pool) } {
+        scope {
+            let workers = fork { pool.run() }
+            defer {
+                pool.close()
+                std.tasks.Task.join_ok(move workers)
+            }
+            let client = fork {
+                defer handle.shutdown()
+                run("http://127.0.0.1:${handle.port()}")
+            }
+            server.run() catch {
+                err => {
+                    std.tasks.Task.cancel(move client)
+                    fail err
+                },
+            }
+            std.tasks.Task.join_ok<Result<T, FetchError>>(move client)?
+        }
+    }
+}
+
+priv layer LocalBooks = {
+    std.tasks.PoolTasks, http.DnsLookup, Routes, http.SseHub.None, http.Ticker.None, http.PipeLane.None,
+}

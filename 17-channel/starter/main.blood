@@ -1,0 +1,29 @@
+namespace lesson17
+
+// TODO(Step 3): Show the probe counts and the observed peak for cap = 2.
+priv fn demo() needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {}
+
+// TODO(Step 3): Check the bound and print only deterministic results.
+priv fn compare() needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {}
+
+priv fn backpressure() needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let capacities: Vec<u64> = [2, 12]
+    for cap in capacities {
+        let stats = run_pipeline(12, 2, cap, 15)?
+        std.sys.Stdio.write_out("cap=$cap written=${stats.written} max_in_flight=${stats.max_in_flight}\n")?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let mode = std.sys.Env.arg(0) ?? "demo"
+        if mode == "demo" { demo()? }
+        else if mode == "compare" { compare()? }
+        else if mode == "backpressure" { backpressure()? }
+        else {
+            std.sys.Stdio.eprintln("blood run -- [demo|compare|backpressure]")
+            return 2
+        }
+        0
+    }
+}

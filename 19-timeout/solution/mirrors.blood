@@ -1,0 +1,55 @@
+namespace lesson19
+
+priv struct MirrorSpec { name: str, delay_ms: i64, ok: bool, body: str }
+
+priv struct MirrorError { mirror: str, reason: str }
+
+priv fn fetch_mirror(spec: MirrorSpec) -> str needs { std.tasks.Tasks } fails { MirrorError } {
+    std.tasks.sleep(std.time.millis(spec.delay_ms)) catch {
+        std.tasks.Cancelled {} => fail MirrorError { mirror: spec.name.clone(), reason: "cancelled" },
+    }
+    if spec.ok { return spec.body.clone() }
+    fail MirrorError { mirror: spec.name.clone(), reason: "unavailable" }
+}
+
+priv fn race_mirrors(primary: MirrorSpec, backup: MirrorSpec) -> Result<str, MirrorError>
+    needs { std.tasks.Tasks } {
+    race { try fetch_mirror(primary), try fetch_mirror(backup) }
+}
+
+priv fn race_ok_mirrors(primary: MirrorSpec, backup: MirrorSpec) -> str
+    needs { std.tasks.Tasks } fails { MirrorError } {
+    race_ok { fetch_mirror(primary)?, fetch_mirror(backup)? }
+}
+
+priv fn cancelled(path: str) -> std.sys.IoError {
+    std.sys.IoError { kind: .Other { code: std.os.ECANCELED }, path: path.clone() }
+}
+
+priv fn download_with_timeout(path: str, chunks: u64, chunk_delay_ms: i64, timeout_ms: i64) -> str
+    needs { std.tasks.Tasks, std.sys.Fs } fails { std.tasks.Timeout, std.sys.IoError } {
+    let part = "$path.part"
+    let content = with_timeout(std.time.millis(timeout_ms)) {
+        let staged = false
+        errdefer {
+            if staged { let _ = try std.sys.Fs.remove(part) }
+        }
+        let body = ""
+        for i in 1..=chunks {
+            if std.tasks.scope_token().is_cancelled() { fail cancelled(part) }
+            std.tasks.sleep(std.time.millis(chunk_delay_ms)) catch {
+                std.tasks.Cancelled {} => fail cancelled(part),
+            }
+            body.push("chunk-$i\n")
+            std.sys.write_text(part, body)?
+            staged = true
+        }
+        if std.tasks.scope_token().is_cancelled() { fail cancelled(part) }
+        body
+    }
+    defer {
+        if chunks > 0 { let _ = try std.sys.Fs.remove(part) }
+    }
+    std.sys.write_text(path, content)?
+    content
+}

@@ -1,0 +1,31 @@
+namespace lesson19
+
+priv struct MirrorSpec { name: str, delay_ms: i64, ok: bool, body: str }
+
+priv struct MirrorError { mirror: str, reason: str }
+
+priv fn fetch_mirror(spec: MirrorSpec) -> str needs { std.tasks.Tasks } fails { MirrorError } {
+    std.tasks.sleep(std.time.millis(spec.delay_ms)) catch {
+        std.tasks.Cancelled {} => fail MirrorError { mirror: spec.name.clone(), reason: "cancelled" },
+    }
+    if spec.ok { return spec.body.clone() }
+    fail MirrorError { mirror: spec.name.clone(), reason: "unavailable" }
+}
+
+// TODO(Step 1): Race both results, including errors.
+priv fn race_mirrors(primary: MirrorSpec, backup: MirrorSpec) -> Result<str, MirrorError>
+    needs { std.tasks.Tasks } {
+    .Ok("")
+}
+
+// TODO(Step 1): Wait for the first success, or propagate the first error if both fail.
+priv fn race_ok_mirrors(primary: MirrorSpec, backup: MirrorSpec) -> str
+    needs { std.tasks.Tasks } fails { MirrorError } {
+    ""
+}
+
+// TODO(Step 2): Stage chunks under a deadline and clean up on cancellation.
+priv fn download_with_timeout(path: str, chunks: u64, chunk_delay_ms: i64, timeout_ms: i64) -> str
+    needs { std.tasks.Tasks, std.sys.Fs } fails { std.tasks.Timeout, std.sys.IoError } {
+    ""
+}

@@ -1,0 +1,25 @@
+namespace lesson20
+
+@derive(std.Json)
+pub struct Book { id: u64, title: str, price_cents: u64, stock: u64 }
+
+@derive(std.Json)
+pub struct OrderRequest { book_id: u64, buyer: str }
+
+@derive(std.Json)
+pub struct OrderReceipt {
+    order_id: u64,
+    book_id: u64,
+    title: str,
+    buyer: str,
+    total_cents: u64,
+    notified: bool,
+}
+
+pub enum StoreError {
+    NotFound,
+    OutOfStock,
+    Db(bsqlite.Error),
+    BadJson(std.json.Bad),
+    Io(std.sys.IoError),
+}

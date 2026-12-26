@@ -1,0 +1,27 @@
+namespace lesson16
+
+@derive(std.Json)
+pub struct Book { id: u64, title: str }
+
+pub enum FetchError {
+    Http(http.ClientError),
+    BadStatus(u16),
+    BadJson(std.json.Bad),
+}
+
+pub fn fetch_serial(base: str, ids: Vec<u64>) -> Vec<Book> needs { http.Client } fails { FetchError } {
+    // TODO(Step 1)
+    []
+}
+
+pub fn fetch_reactor(base: str, ids: Vec<u64>, max_in_flight: u64) -> Vec<Book>
+    needs { http.Client } fails { FetchError } {
+    // TODO(Step 2)
+    []
+}
+
+pub fn fetch_tasks(base: str, ids: Vec<u64>, max_in_flight: u64) -> Vec<Book>
+    needs { std.tasks.Tasks, http.Client } fails { FetchError } {
+    // TODO(Step 2)
+    []
+}

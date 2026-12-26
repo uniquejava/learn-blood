@@ -1,0 +1,23 @@
+namespace lesson19
+
+// TODO(Step 3): Run both mirror races and both downloads.
+priv fn demo()
+    needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.tasks.Timeout, MirrorError } {}
+
+// TODO(Step 3): Check the outcomes and print the same four lines.
+priv fn compare()
+    needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.tasks.Timeout, MirrorError } {}
+
+pub fn main() -> u8
+    needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.tasks.Timeout, MirrorError } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let mode = std.sys.Env.arg(0) ?? "demo"
+        if mode == "demo" { demo()? }
+        else if mode == "compare" { compare()? }
+        else {
+            std.sys.Stdio.eprintln("blood run -- [demo|compare]")
+            return 2
+        }
+        0
+    }
+}

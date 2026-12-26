@@ -1,0 +1,74 @@
+namespace lesson15
+
+@inline(never)
+priv fn sum(scores: Vec<u64>) -> u64 {
+    let total: u64 = 0
+    for score in scores {
+        if score >= 60 { total += score + 5 }
+    }
+    total
+}
+
+priv fn batches(n: u64, chunks: u64) -> Vec<Vec<u64>> {
+    assert chunks > 0
+    let result: Vec<Vec<u64>> = []
+    let start: u64 = 0
+    for i in 0..chunks {
+        let size = n / chunks + (if i < n % chunks { 1 } else { 0 })
+        let chunk = Vec.with_capacity<u64>(size)
+        for j in 0..size { chunk.push((start + j) % 100) }
+        result.push(move chunk)
+        start += size
+    }
+    result
+}
+
+priv fn sum_serial(chunks: Vec<Vec<u64>>) -> u64 {
+    let total: u64 = 0
+    for chunk in chunks { total += sum(chunk) }
+    total
+}
+
+priv fn sum_threads(move chunks: Vec<Vec<u64>>) -> u64 needs { std.sys.Threads } {
+    let handles: Vec<std.sys.Thread<u64>> = []
+    let total: u64 = 0
+    for chunk in move chunks {
+        match std.sys.Thread.spawn(move chunk, { move scores => sum(scores) }) {
+            .Ok(handle) => handles.push(move handle),
+            .Err(err) => total += sum(err.arg),
+        }
+    }
+    for handle in move handles {
+        total += std.sys.Thread.join(move handle)
+    }
+    total
+}
+
+priv fn sum_scope(chunks: Vec<Vec<u64>>) -> u64 needs { std.tasks.Tasks } {
+    scope {
+        let tasks: Vec<std.tasks.Task<u64, std.tasks.NoError>> = []
+        for i in 0..chunks.len() {
+            let t = fork { sum(chunks[i]) }
+            tasks.push(move t)
+        }
+        let total: u64 = 0
+        for t in move tasks {
+            total += std.tasks.Task.join_ok(move t)
+        }
+        total
+    }
+}
+
+priv fn sum_par_map(chunks: Vec<Vec<u64>>) -> u64 needs { std.tasks.Tasks } {
+    let partials = std.tasks.par_map(chunks.view_of(), { chunk => sum(chunk) })
+    let total: u64 = 0
+    for partial in partials { total += partial }
+    total
+}
+
+priv fn sum_bounded(chunks: Vec<Vec<u64>>, max_concurrency: u64) -> u64 needs { std.tasks.Tasks } {
+    let partials = std.tasks.for_n_bounded(chunks.len(), max_concurrency, { i => sum(chunks[i]) })
+    let total: u64 = 0
+    for partial in partials { total += partial }
+    total
+}

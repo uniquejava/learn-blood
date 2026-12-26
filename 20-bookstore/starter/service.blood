@@ -1,0 +1,46 @@
+namespace lesson20
+
+pub fn place_order(db: view std.sync.Shared<std.sync.Mutex<bsqlite.Database>>, req: OrderRequest,
+    notify_timeout_ms: i64, fail_after_deduct: bool) -> OrderReceipt
+    needs { Shipping, Notifier, std.tasks.Tasks, std.sys.Fs } fails { StoreError } {
+    // TODO(Step 3)
+    fail .NotFound
+}
+
+impl http.Status for StoreError {
+    fn status(err: Self) -> u16 {
+        // TODO(Step 3)
+        500
+    }
+}
+
+@derive(http.Api)
+pub service BookstoreApi {
+    @http.get(path: "/books")
+    fn list() -> Vec<Book> fails { StoreError }
+
+    @http.get(path: "/books/{id}")
+    fn get(id: u64) -> Book fails { StoreError }
+
+    @http.post(path: "/orders", status: 201)
+    @http.body(req)
+    fn create_order(req: OrderRequest) -> OrderReceipt fails { StoreError }
+}
+
+pub layer LiveBookstore(db: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>,
+    notify_timeout_ms: i64): BookstoreApi needs { Shipping, Notifier, std.tasks.Tasks, std.sys.Fs } {
+    fn list() -> Vec<Book> fails { StoreError } {
+        // TODO(Step 3)
+        []
+    }
+
+    fn get(id: u64) -> Book fails { StoreError } {
+        // TODO(Step 3)
+        fail .NotFound
+    }
+
+    fn create_order(req: OrderRequest) -> OrderReceipt fails { StoreError } {
+        // TODO(Step 3)
+        fail .NotFound
+    }
+}

@@ -1,42 +1,41 @@
-# Learn Blood 后续路线图
+# Learn Blood 课程回顾与进阶加练
 
-[返回章节目录](README.md#章节目录) · [进阶并发](#进阶并发第-1519-章) · [综合实战](#终极综合实战规划中) · [跨章加练](#给已学完-14-章的加练挑战)
+[返回章节目录](README.md#章节目录) · [已完结专题](#已完结的进阶并发与终极实战) · [跨章加练](#给已通关-20-章的加练挑战) · [深入 Blood 生态](#继续深入-blood-生态)
 
-> 已经完成的第 01–14 章目录与上手指南都在 [README.md](README.md#章节目录) 中，这里不再重复列出，只记录**第 15 章之后的更新计划**和**跨章综合挑战**。
+> 全套 20 章（第 01–14 章基础与核心机制、第 15–19 章进阶并发专题、第 20 章终极综合实战）均已完成并可一键验收。完整目录与上手指南见 [README.md](README.md#章节目录)。
 
 ---
 
-## 进阶并发（第 15–19 章）
+## 已完结的进阶并发与终极实战
 
-第 14 章已经用原生多线程跑完了百万条成绩求和。接下来五章会继续回答“多任务并发时怎么调度、限流、通信与守住数据一致性”：
+原先规划的进阶并发五部曲与终极综合实战均已落地，全部包含 `starter/`、`solution/` 与自动化验证：
 
-| 计划章节 | 要解决的核心问题 | Java / Rust 对照视角 |
+| 章节 | 解决的核心问题 | 配套对照 / 实验 |
 |---|---|---|
-| **15 · 任务池与结构化并发** | 把百万条成绩拆成 64 块任务，对比直接循环、原生线程与 `PoolTasks` 的调度成本 | Java `ForkJoinPool` / Rust Rayon |
-| **16 · 等待网络时谁占着线程** | 一批任务同时请求本地服务，观察 `Tasks` 与 HTTP `Reactor` 如何用极少系统线程扛住高并发等待 | Java 虚拟线程 / Go goroutine / Rust Tokio |
-| **17 · Channel 与背压** | 把下载器拆成“生产 → 下载 → 写盘”，给写盘加延迟，用有界 Channel 让慢消费者拖住快生产者 | Java `BlockingQueue` / Go channel / Rust `mpsc` |
-| **18 · 共享状态与互斥** | 两个线程同时从 100 元账户转出 80 元，对比 `Shared<Mutex<T>>` 加锁与 Channel 独占账本两种方案 | Rust `Arc<Mutex<T>>` / Java `synchronized` |
-| **19 · 超时、取消与竞争** | 同时请求两个本地镜像，用 `race` / `race_ok` / `with_timeout` 保证超时退出后不留孤儿任务与半成品文件 | Java `Future` / Go `context` / Rust `select!` |
+| [15 · 任务池与结构化并发](15-pool/README.md) | 64 块百万成绩对比串行、原生线程与 `PoolTasks` 调度成本 | `./lab.sh` · Java `ForkJoinPool` / Rust |
+| [16 · 等待网络时谁占着线程](16-io-concurrency/README.md) | 16 路慢速本地 HTTP 请求，实测 `Reactor` 与 `Tasks` 提速 15× | Java 21 虚拟线程 / Go goroutine / Rust |
+| [17 · Channel 与背压](17-channel/README.md) | 三段下载流水线，用有界 Channel 锁住峰值并防止报错死锁 | `./lab.sh` · Java `BlockingQueue` / Go / Rust `mpsc` |
+| [18 · 共享状态与互斥](18-mutex/README.md) | 100 元账户并发转出两笔 80 元，对比 `Shared<Mutex<T>>` 与 Channel Actor | `./lab.sh` · Java `synchronized` / Go / Rust `Arc<Mutex<T>>` |
+| [19 · 超时、取消与竞争](19-timeout/README.md) | 双镜像 `race` / `race_ok` 竞速与 `with_timeout` 零残留清理 | Java `Future` / Go `context` / Rust |
+| [20 · 本地图书订购服务](20-bookstore/README.md) | 串联中文目录导入、SQLite 事务回滚、DI 运费/通知、并发防超卖与 REST API | 全链路 8 条集成与并发测试 + 本地持久化服务 |
 
 ---
 
-## 终极综合实战（规划中）
+## 给已通关 20 章的加练挑战
 
-等进阶并发专题完成后，会把前面各章做好的组件拼成一个完整的**本地图书订购服务**：
-
-- 用 CLI 批量导入带中文书名的目录，存进 SQLite；
-- 通过 HTTP API 下单时自动套用运费策略、校验库存并落库；
-- 两个人同时抢最后一本时只放行一笔，模拟写入失败时库存原封不动；
-- 下游服务超时能及时取消并清理现场。
-
----
-
-## 给已学完 14 章的加练挑战
-
-在等待新章节期间，如果你已经通关了全部 14 章，可以不用等更新，直接挑下面一道跨章综合题练手：
+学完全部 20 章之后，可以挑下面三道跨章综合题继续打磨工程手感：
 
 1. **增强版待办（结合 04 + 10）**：给 [第 04 章](04-todo/solution/) 加上 `search 关键字` 和 `undo 编号`——要求用 `Option`/`Result` 清晰区分“没传关键字”和“没搜到匹配项”，并且查询命令绝不改写 `tasks.json`。
 2. **持久化的书店服务端（结合 06 + 07 + 08）**：把 [第 06 章](06-api/solution/) 的内存书单换成 [第 07 章](07-sqlite/solution/) 的 SQLite 数据库，再用 [第 08 章](08-download/solution/) 的下载器并发请求一本存在和一本不存在的书，确认成功的照常落盘。
 3. **带规则注入的惰性报告（结合 09 + 12 + 13）**：给 [第 13 章](13-lazy/solution/) 接入类似 [第 09 章](09-injection/solution/) 的及格线 `service`，不复制整份成绩单，并用测试证明“只找第一位达标学生”时会提前停下来。
 
-如果你想探索 GUI/TUI 界面、C 语言互操作或底层性能分析，Blood 自带的离线指南已经覆盖得很细，随时可以运行 `blood guide ui`、`blood guide ffi` 或 `blood guide perf` 深入。
+---
+
+## 继续深入 Blood 生态
+
+如果你想探索更多 Blood 原生能力，Blood 自带的离线指南已经覆盖得很细致，随时可以在终端运行：
+
+- `blood guide ui`：构建跨平台原生桌面界面与 TUI 应用；
+- `blood guide ffi`：通过 `@ptr` 与 C 语言库零开销互操作；
+- `blood guide perf`：分配追踪、热点剖析与 `@budget(max_heap_allocs: 0)` 零分配约束；
+- `blood guide packages`：查看官方内置包生态（HTTP、TLS、gRPC、SQLite、Postgres、Parquet、Regex、PDF 等）。

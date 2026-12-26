@@ -1,0 +1,27 @@
+namespace lesson20
+
+pub fn init_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    // TODO(Step 1)
+}
+
+pub fn import_catalog(mut db: bsqlite.Database, json_text: str) -> u64
+    needs { std.sys.Fs } fails { StoreError } {
+    // TODO(Step 1)
+    0
+}
+
+pub fn list_books(mut db: bsqlite.Database) -> Vec<Book> needs { std.sys.Fs } fails { StoreError } {
+    // TODO(Step 1)
+    []
+}
+
+pub fn get_book(mut db: bsqlite.Database, id: u64) -> Book needs { std.sys.Fs } fails { StoreError } {
+    // TODO(Step 1)
+    fail .NotFound
+}
+
+pub fn reserve_and_record(mut db: bsqlite.Database, req: OrderRequest, shipping_cents: u64,
+    fail_after_deduct: bool) -> OrderReceipt needs { std.sys.Fs } fails { StoreError } {
+    // TODO(Step 1)
+    fail .NotFound
+}

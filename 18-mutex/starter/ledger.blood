@@ -1,0 +1,27 @@
+namespace lesson18
+
+priv struct Account { balance: u64, log: Vec<u64> }
+
+@derive(Copy)
+priv struct InsufficientFunds { requested: u64, available: u64 }
+
+@derive(Copy)
+priv struct LedgerReport { succeeded: u64, rejected: u64, balance: u64, entries: u64 }
+
+priv fn withdraw(mut acc: Account, amount: u64) fails { InsufficientFunds } {
+    if acc.balance < amount {
+        fail InsufficientFunds { requested: amount, available: acc.balance }
+    }
+    acc.balance -= amount
+    acc.log.push(amount)
+}
+
+// TODO(Step 1): Share a locked account, join the withdrawals and unwrap the account.
+priv fn run_mutex(initial: u64, amounts: Vec<u64>) -> LedgerReport needs { std.tasks.Tasks } {
+    LedgerReport { succeeded: 0, rejected: 0, balance: 0, entries: 0 }
+}
+
+// TODO(Step 2): Send each amount and a reply sink to the task that owns the account.
+priv fn run_actor(initial: u64, amounts: Vec<u64>) -> LedgerReport needs { std.tasks.Tasks } {
+    LedgerReport { succeeded: 0, rejected: 0, balance: 0, entries: 0 }
+}

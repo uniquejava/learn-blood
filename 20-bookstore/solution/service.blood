@@ -1,0 +1,53 @@
+namespace lesson20
+
+pub fn place_order(db: view std.sync.Shared<std.sync.Mutex<bsqlite.Database>>, req: OrderRequest,
+    notify_timeout_ms: i64, fail_after_deduct: bool) -> OrderReceipt
+    needs { Shipping, Notifier, std.tasks.Tasks, std.sys.Fs } fails { StoreError } {
+    let receipt = std.sync.Shared.with_mutex(db) { mut conn =>
+        let book = get_book(mut conn, req.book_id)?
+        let fee = Shipping.fee_cents(book.price_cents)
+        reserve_and_record(mut conn, req, fee, fail_after_deduct)?
+    }
+    // The transaction has committed and the mutex is free before the downstream call.
+    receipt.notified = notify_with_timeout(receipt.order_id, receipt.buyer, notify_timeout_ms)
+    receipt
+}
+
+impl http.Status for StoreError {
+    fn status(err: Self) -> u16 {
+        match err {
+            .NotFound => 404,
+            .OutOfStock => 409,
+            .BadJson(_) => 422,
+            .Db(_) | .Io(_) => 500,
+        }
+    }
+}
+
+@derive(http.Api)
+pub service BookstoreApi {
+    @http.get(path: "/books")
+    fn list() -> Vec<Book> fails { StoreError }
+
+    @http.get(path: "/books/{id}")
+    fn get(id: u64) -> Book fails { StoreError }
+
+    @http.post(path: "/orders", status: 201)
+    @http.body(req)
+    fn create_order(req: OrderRequest) -> OrderReceipt fails { StoreError }
+}
+
+pub layer LiveBookstore(db: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>,
+    notify_timeout_ms: i64): BookstoreApi needs { Shipping, Notifier, std.tasks.Tasks, std.sys.Fs } {
+    fn list() -> Vec<Book> fails { StoreError } {
+        std.sync.Shared.with_mutex(db) { mut conn => list_books(mut conn)? }
+    }
+
+    fn get(id: u64) -> Book fails { StoreError } {
+        std.sync.Shared.with_mutex(db) { mut conn => get_book(mut conn, id)? }
+    }
+
+    fn create_order(req: OrderRequest) -> OrderReceipt fails { StoreError } {
+        place_order(db, req, notify_timeout_ms, false)?
+    }
+}

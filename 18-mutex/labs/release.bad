@@ -1,0 +1,6 @@
+namespace lesson18
+
+pub fn main() {
+    let s = std.sync.Shared.new_mutex(100u64)
+    std.sync.Shared.with_mutex(s) { mut balance => balance -= 80 }
+}

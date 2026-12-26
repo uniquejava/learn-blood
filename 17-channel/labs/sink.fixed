@@ -1,0 +1,9 @@
+namespace lesson17
+
+pub fn main() {
+    let ch = std.sync.Channel.new<u64>(2)
+    let tx = ch.sink()
+    assert tx.try_send(1).is_ok()
+    std.sync.Sink.release(move tx)
+    std.sync.Channel.release(move ch)
+}

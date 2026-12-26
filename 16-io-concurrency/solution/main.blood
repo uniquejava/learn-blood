@@ -1,0 +1,46 @@
+namespace lesson16
+
+priv fn demo(base: str) -> str needs { http.Client, std.tasks.Tasks } fails { FetchError } {
+    let ids = book_ids(8)
+    let start = std.perf.now_ns()
+    let books = fetch_reactor(base, ids, 8)?
+    let ms = elapsed_ms(start)
+    verify(books, 8)
+    let output = "width=${std.tasks.Tasks.width()}\n"
+    output.push("fetched=${books.len()} first=${books[0].title} last=${books[7].title}\n")
+    output.push("elapsed=${ms}ms\n")
+    output
+}
+
+priv fn summary(label: str, books: Vec<Book>) -> str {
+    verify(books, 16)
+    "$label count=${books.len()} first=${books[0].title} last=${books[15].title}\n"
+}
+
+priv fn compare(base: str) -> str needs { http.Client, std.tasks.Tasks } fails { FetchError } {
+    let ids = book_ids(16)
+    let output = summary("serial", fetch_serial(base, ids)?)
+    output.push(summary("reactor", fetch_reactor(base, ids, 16)?))
+    output.push(summary("tasks", fetch_tasks(base, ids, 16)?))
+    output
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, http.WorkerLimitExceeded, http.RouteConflict, FetchError } {
+    provide { std.sys.Host, LocalBooks } {
+        let mode = std.sys.Env.arg(0) ?? "demo"
+        let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+        provide { http.Client.Reactor(config) } {
+            let output = match mode {
+                "demo" => with_server<str>(40, { base => try demo(base) })?,
+                "compare" => with_server<str>(25, { base => try compare(base) })?,
+                "bench" => with_server<str>(40, { base => try benchmark(base) })?,
+                _ => {
+                    std.sys.Stdio.eprintln("blood run -- [demo|compare|bench]")
+                    return 2
+                },
+            }
+            std.sys.Stdio.write_out(output)?
+        }
+    }
+    0
+}

@@ -1,0 +1,109 @@
+namespace lesson19
+
+@tag("step1")
+test "race returns the faster healthy mirror" {
+    provide { std.tasks.PoolTasks } {
+        let primary = MirrorSpec { name: "primary", delay_ms: 80, ok: true, body: "from-primary" }
+        let backup = MirrorSpec { name: "backup", delay_ms: 10, ok: true, body: "from-backup" }
+        assert race_mirrors(primary, backup)? == "from-backup"
+    }
+}
+
+@tag("step1")
+test "race returns a fast error before a slower success" {
+    provide { std.tasks.PoolTasks } {
+        let primary = MirrorSpec { name: "primary", delay_ms: 5, ok: false, body: "" }
+        let backup = MirrorSpec { name: "backup", delay_ms: 25, ok: true, body: "from-backup" }
+        match race_mirrors(primary, backup) {
+            .Ok(_) => assert false,
+            .Err(err) => assert err.mirror == "primary" && err.reason == "unavailable",
+        }
+    }
+}
+
+@tag("step1")
+test "race_ok waits for the healthy backup" {
+    provide { std.tasks.PoolTasks } {
+        let primary = MirrorSpec { name: "primary", delay_ms: 5, ok: false, body: "" }
+        let backup = MirrorSpec { name: "backup", delay_ms: 25, ok: true, body: "from-backup" }
+        assert race_ok_mirrors(primary, backup)? == "from-backup"
+    }
+}
+
+@tag("step1")
+test "race_ok returns the first arm error even when the backup fails earlier" {
+    provide { std.tasks.PoolTasks } {
+        let primary = MirrorSpec { name: "primary", delay_ms: 40, ok: false, body: "" }
+        let backup = MirrorSpec { name: "backup", delay_ms: 5, ok: false, body: "" }
+        let result = try race_ok_mirrors(primary, backup)
+        match result {
+            .Ok(_) => assert false,
+            .Err(err) => assert err.mirror == "primary" && err.reason == "unavailable",
+        }
+    }
+}
+
+@tag("step2")
+test "a completed download saves all chunks and removes the staging file" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let body = download_with_timeout("fast.txt", 3, 5, 200)?
+        assert body == "chunk-1\nchunk-2\nchunk-3\n"
+        assert std.sys.Fs.read_text("fast.txt")? == body
+        assert !std.sys.Fs.exists("fast.txt.part")?
+    }
+}
+
+priv fn assert_absent(path: str, after_ms: i64)
+    needs { std.tasks.Tasks, std.sys.Fs } fails { std.tasks.Cancelled, std.sys.IoError } {
+    if after_ms > 0 { std.tasks.sleep(std.time.millis(after_ms))? }
+    assert !std.sys.Fs.exists(path)? && !std.sys.Fs.exists("$path.part")?
+}
+
+@tag("step2")
+test "a timed out download stays clean after two more chunk delays" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let delay: i64 = 30
+        let timed_out = try {
+            let _ = download_with_timeout("slow.txt", 4, delay, 45)?
+            false
+        } catch {
+            std.tasks.Timeout {} => true,
+            _ => ?,
+        }
+        assert timed_out
+        assert_absent("slow.txt", 0)?
+        assert_absent("slow.txt", 2 * delay)?
+    }
+}
+
+@tag("step2")
+test "a zero budget times out even without a chunk delay" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let timed_out = try {
+            let _ = download_with_timeout("zero.txt", 1, 0, 0)?
+            false
+        } catch {
+            std.tasks.Timeout {} => true,
+            _ => ?,
+        }
+        assert timed_out
+        assert_absent("zero.txt", 0)?
+    }
+}
+
+@tag("step2")
+test "a failed final write removes the staged chunks and preserves the error" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("blocked.txt")?
+        let blocked = try {
+            let _ = download_with_timeout("blocked.txt", 2, 0, 200)?
+            false
+        } catch {
+            std.sys.IoError { kind: .IsDir, .. } => true,
+            _ => ?,
+        }
+        assert blocked
+        assert std.sys.Fs.exists("blocked.txt")?
+        assert !std.sys.Fs.exists("blocked.txt.part")?
+    }
+}
