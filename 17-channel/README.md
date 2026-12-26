@@ -15,23 +15,23 @@ probe accepted=2 overflow=3
 written=12 cap=2 max_in_flight=5 bounded=true
 ```
 
-再试试专门用来对比背压的 `backpressure` 模式——把通道容量从 `2` 放大到 `12`，在途页面峰值立刻翻倍冲顶：
+把通道容量从 `2` 调到 `12`，用 `backpressure` 模式观察在途页面的峰值。
 
 ```sh
 cd 17-channel/solution
 blood run
 blood run -- compare
-blood run -- backpressure
+blood run --release -- backpressure
 ```
 
-`blood run -- backpressure` 的实测输出：
+以下是 Blood 0.0.24 的 Release 构建实测结果。
 
 ```text
 cap=2 written=12 max_in_flight=5
 cap=12 written=12 max_in_flight=12
 ```
 
-为什么 `cap = 2` 时 `max_in_flight` 会稳稳卡在 **5**，而不是 12？顺着流水线数一数就一目了然：
+为什么 `cap = 2` 时 `max_in_flight` 最多为 **5**？可以顺着流水线数一数。
 
 ```text
 生产者 ──[ jobs (cap=2) ]──► 2 个下载工人 ──[ ready (cap=2) ]──► 1 个慢速写盘
@@ -48,7 +48,7 @@ cap=12 written=12 max_in_flight=12
 
 打开 [17-channel/](.) 目录，看看这一章的完整布局：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson17`、入口 `lesson17.main` 和工具链版本 `0.0.23`（无外部依赖，离线可运行）。
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson17`、入口 `lesson17.main` 和工具链版本 `0.0.24`（无外部依赖，离线可运行）。
 - [starter/pipeline.blood](starter/pipeline.blood)：流水线核心模块，**已经为你保留好了 `Page` 和 `@derive(Copy) priv struct PipelineStats { written: u64, max_in_flight: u64 }`**，留出了 Step 1（`bounded_probe`）和 Step 2（`run_pipeline`）的 `TODO`。
 - [starter/main.blood](starter/main.blood)：主程序入口，**已经保留好了 `backpressure` 对比函数和 `main()` 模式分发器（带 `provide { std.sys.MemFs, std.tasks.PoolTasks }`）**，留出了 Step 3 的 `demo` 与 `compare`。
 - [starter/channel_tests.blood](starter/channel_tests.blood)：独立测试文件，包含 6 条分步单元测试（涵盖非阻塞满队退回、FIFO 顺序、完整写盘、空输入、背压上限和写盘报错不死锁）。
@@ -233,7 +233,7 @@ priv fn run_pipeline(total: u64, workers: u64, cap: u64, writer_delay_ms: u64) -
 这段代码藏着并发流水线最核心的四条工程铁律，每一条都值得细品：
 
 1. **用 `Sink` 引用计数自动收口，不用手塞“毒丸”消息**：
-   从通道调用 `ready.sink()` 会拿到一个线性发送端 `Sink<Page>`。注意在 Blood 0.0.23 里不能把外层的线性变量直接 `move` 进 `fork`，所以我们在 `fork` 里面调用 `let tx = std.sync.Sink.share(ready_tx)` 领一份独立引用，外层用一个嵌套 `scope` 等所有工人跑完并各自 `Sink.release(move tx)` 之后，再释放外层的 `ready_tx`。当**最后一个 `Sink` 被释放时，`ready` 会自动关闭并唤醒写盘任务**！
+   从通道调用 `ready.sink()` 会拿到一个线性发送端 `Sink<Page>`。注意在 Blood 0.0.24 里不能把外层的线性变量直接 `move` 进 `fork`，所以我们在 `fork` 里面调用 `let tx = std.sync.Sink.share(ready_tx)` 领一份独立引用，外层用一个嵌套 `scope` 等所有工人跑完并各自 `Sink.release(move tx)` 之后，再释放外层的 `ready_tx`。当**最后一个 `Sink` 被释放时，`ready` 会自动关闭并唤醒写盘任务**！
 2. **用 `errdefer` 防止下游报错把上游卡死**：
    想象一下：如果写盘在写第 1 本书 `book-1.txt` 时突然失败（比如路径恰好被同名目录占用了），写盘任务直接退出；如果此时不把 `ready` 关掉，上游下载工人就会永远阻塞在满队的 `tx.send(move page)` 上，生产者又卡在满队的 `jobs_tx.send(id)` 上，整个 `scope` 死锁挂住！
    `write_pages` 开头的一行 `errdefer std.sync.Channel.close(ready)` 完美拆雷：只要写盘因错误退出，立刻关闭 `ready` → 工人 `tx.send` 收到 `.Err` 后反手关闭 `jobs` 并退出 → 生产者 `jobs_tx.send` 收到 `.Err` 跟着退出 → 整条流水线毫发无损地收尾，把 `.IsDir` 错误干干净净传给调用方！
@@ -305,12 +305,7 @@ blood run -- compare
 blood run -- backpressure
 ```
 
-预期 `blood run -- backpressure` 显示小容量与大容量截然不同的在途峰值：
-
-```text
-cap=2 written=12 max_in_flight=5
-cap=12 written=12 max_in_flight=12
-```
+两种容量都应写完 12 页。`cap=2` 时检查 `max_in_flight <= 5`，`cap=12` 时峰值最多为 12。实际峰值取决于任务调度，无需与章首示例完全一致。
 
 ---
 
@@ -381,7 +376,7 @@ diff -ru starter solution
 - **Rust · `mpsc::sync_channel` 单消费者限制**：
   [compare/pipeline.rs](compare/pipeline.rs) 的 `sync_channel(2)` 靠所有 `Sender` 被 `drop` 自动关闭通道（思路和 Blood 的 `Sink.release` 很像），不过标准库 `mpsc` 是**多生产者单消费者**，所以两个下载工人抢 `jobs` 时，不得不额外把接收端包进一层 `Mutex<Receiver<usize>>`！
 
-| 对比维度 | Java（`ArrayBlockingQueue`） | Go（`chan`） | Rust（`mpsc::sync_channel`） | Blood 0.0.23（`Channel` + `Sink`） |
+| 对比维度 | Java（`ArrayBlockingQueue`） | Go（`chan`） | Rust（`mpsc::sync_channel`） | Blood 0.0.24（`Channel` + `Sink`） |
 |---|---|---|---|---|
 | 模型 | MPMC | MPMC | MPSC（多消费者需套 `Mutex`） | 原生 MPMC |
 | 满队非阻塞发送 | `offer(x)` 返回 `false` | `select { case ch <- x: default: }` | `try_send(x)` 返回 `Err(Full(x))` | `try_send(x)` 返回 `.Err(.Full { item })` |

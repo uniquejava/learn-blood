@@ -2,9 +2,9 @@
 
 [目录](../README.md#章节目录) · [上一章](../14-threads/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../16-io-concurrency/)
 
-在[第 14 章](../14-threads/)里，我们用 `Thread.spawn` 为 1、2、4、8 块成绩各自拉起一条操作系统线程，顺利拿到了多核加速。但现实中的任务粒度很少刚好等于 CPU 核心数——假如还是那 100 万条成绩，我们把它细分成 **64 块**，难道要一口气新建 64 条操作系统线程吗？
+[第 14 章](../14-threads/)用 `Thread.spawn` 给每块成绩新建一条线程。如果把 100 万条成绩分成 **64 块**，还值得新建 64 条线程吗？
 
-这一章会给出答案：用真实基准把“直接循环”“64 条原生线程”和“任务池 `std.tasks.PoolTasks`”放上同一张赛台，你会亲眼看到**盲目起 64 条原生线程反而比单线程更慢**；而借助结构化并发 `scope` / `fork` 以及高层原语 `par_map`、`for_n_bounded`，只用与 CPU 核心数相当的少量工作线程就能轻松消化 64 块任务，甚至把数据零拷贝地借给所有子任务。
+这一章用同一批数据比较串行循环、64 条原生线程和任务池 `std.tasks.PoolTasks`。你会用 `scope` / `fork` 管理子任务，用 `par_map` 收集结果，再用 `for_n_bounded` 限制并发数。
 
 ## 先看成品效果
 
@@ -34,7 +34,7 @@ blood run --release -- bench
 
 打开 [15-pool/](.) 目录，看看这一章的完整布局：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson15`、入口 `lesson15.main` 和工具链版本 `0.0.23`（无外部依赖，离线可运行）。
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson15`、入口 `lesson15.main` 和工具链版本 `0.0.24`（无外部依赖，离线可运行）。
 - [starter/scores.blood](starter/scores.blood)：计算模块，**已经为你保留好了第 14 章写过的 `sum`、`batches`、`sum_serial` 和 `sum_threads`（64 条原生线程对照基线）**，让你把注意力集中在 Step 1（`sum_scope`）和 Step 2（`sum_par_map`、`sum_bounded`）的 `TODO` 上。
 - [starter/main.blood](starter/main.blood)：主程序入口，**已经保留好了 `main()` 模式分发器和 `provide { std.tasks.PoolTasks }` 注入壳**，留出了 Step 3 的 `demo` 与 `compare`。
 - [starter/benchmark.blood](starter/benchmark.blood)：**已经完整保留好的基准测量模块**（预热 5 轮、采样 20 轮、轮换顺序对比 4 种方案）。
@@ -197,7 +197,7 @@ priv fn compare() needs { std.tasks.Tasks, std.sys.Stdio } fails { std.sys.IoErr
 
 ### 为什么这样写
 
-1. **读出任务池真实宽度**：`std.tasks.Tasks.width()` 会返回当前注入的 `Tasks` 层的并行宽度（在 `PoolTasks` 下对应线程池工作线程数），让你直观看到“12 条工作线程扛住 64 块任务”。
+1. **读出任务池宽度**。用 `std.tasks.Tasks.width()` 查看当前允许运行的任务数，再和输入的 64 个分块比较。
 2. **复用同一份 `chunks` 连续算三遍**：因为 `sum_scope`、`sum_par_map` 和 `sum_bounded` 全都只借用 `chunks`，不用像第 14 章 `parallel(move chunks)` 那样每算一次就重新生成或复制一份百万条数据！
 
 ### 怎么验证
@@ -221,26 +221,24 @@ bounded max=4 chunks=64 sum=33800000
 
 ---
 
-## 64 块任务实测：为什么 64 条原生线程反倒输给了单线程？
+## 64 块任务的调度成本
 
-现在来看看 `blood run --release -- bench` 跑出来的真实账本。[benchmark.blood](starter/benchmark.blood) 在计时前造好 64 块共 100 万条数据，计时区内 4 种方案都包含消费与释放输入，每轮轮换出场顺序，预热 5 轮、正式测 20 轮并取中位数。
+在 `starter/` 里运行 `blood run --release -- bench`。[benchmark.blood](starter/benchmark.blood) 在计时前造好 64 块共 100 万条数据。四种方案都把消费和释放输入计入耗时，每轮轮换出场顺序，先预热 5 轮。
 
 ### 本机实测参考
 
-测试环境：macOS arm64、12 逻辑核（`width=12`）、Blood 0.0.23。对 Release 可执行文件连续运行三次，下表是将 `median_ns` 换算为毫秒（保留三位小数）的结果：
+Blood 0.0.24，macOS 15.7.4 arm64，`width=12`。同一份 Release 程序运行三次，每次测量 20 轮，表中取三次 `median_ns` 的中位数。
 
-| 方案 | 第一次 ms | 第二次 ms | 第三次 ms | 相对串行变化 |
-|---|---:|---:|---:|---|
-| `serial`（单线程循环） | 0.671 | 0.693 | 0.629 | 1.00×（基线） |
-| `threads64`（新建 64 条 OS 线程） | 1.102 | 1.015 | 1.031 | **变慢约 1.5–1.6×** |
-| `pool_scope`（任务池 + `scope`/`fork`） | 0.263 | 0.253 | 0.209 | **提速约 2.6–3.0×** |
-| `pool_par_map`（任务池 + `par_map`） | 0.244 | 0.225 | 0.214 | **提速约 2.8–3.1×** |
+| 方案 | 耗时（ms） | 相对串行的加速比 |
+|---|---:|---:|
+| `serial` | 0.616 | 1.00× |
+| `threads64` | 0.854 | 0.72× |
+| `pool_scope` | 0.196 | 3.14× |
+| `pool_par_map` | 0.209 | 2.95× |
 
-这组数据把任务池存在的全部意义都说透了：
+加速比按原始纳秒数计算，低于 1 表示比串行慢。每块只有 15,625 个数字，新建 64 条原生线程的开销可能抵消并行计算节省的时间。任务池可以复用工作线程。
 
-1. **64 条原生线程为什么惨败？** 100 万条整数拆成 64 块，每块只有 15,625 个数字，真正算完也就十几微秒；可操作系统每新建并销毁一条原生线程，都要分配线程栈、进内核调度、再做上下文切换——花在“招人和辞退人”上的时间，比干活本身还长，结果反倒比单线程慢了一半以上！
-2. **任务池为什么快了近 3 倍？** `PoolTasks` 早就把与核心数匹配的 12 条工作线程养在池子里复用，64 个轻量任务只是往队列里一放、由池中线程顺手领走计算，几乎省掉了全部创建与销毁线程的开销。
-3. **`pool_scope` 和 `pool_par_map` 谁更快？** 两者在三次实测中互有胜负（差距仅十几微秒），日常写业务时选语义最贴合、代码最干净的那个就行。
+比较两种任务池写法时，也看看代码要做什么。需要自己安排子任务和汇总时用 `scope` / `fork`，按输入顺序收集每块的结果时可以用 `par_map`。
 
 ---
 
@@ -304,7 +302,7 @@ diff -ru starter solution
 - **Rust · `std::thread::scope`（与生态里的 Rayon）**：
   为了不依赖外网 crate，[compare/pool.rs](compare/pool.rs) 用标准库 `std::thread::scope` 配合 `AtomicUsize` 手写了一个轻量工作池，演示“少量线程抢着消化 64 块任务且零拷贝借用 `&[&[u64]]`”。在实际 Rust 项目里，类似的并行遍历通常会直接引入 Rayon 写 `chunks.par_iter().map(|c| sum(c)).sum()`。
 
-| 对比维度 | Java（`ForkJoinPool`） | Rust（`std::thread::scope` / Rayon） | Blood 0.0.23（`PoolTasks`） |
+| 对比维度 | Java（`ForkJoinPool`） | Rust（`std::thread::scope` / Rayon） | Blood 0.0.24（`PoolTasks`） |
 |---|---|---|---|
 | 生命周期边界 | 需手动 `shutdown()` | `thread::scope` / Rayon 退出即收口 | `scope { ... }` 退出即收口，无需手动停池 |
 | 任务句柄能忘掉不取吗？ | `Future` 可以丢弃不 `get()` | `ScopedJoinHandle` 丢弃也会在 scope 尾自动 join | `Task` 是线性值，未 `join`/`cancel` 直接编不过 |
@@ -331,4 +329,4 @@ blood show std.tasks.for_n_bounded
 
 ---
 
-到这里，任务池已经用 12 条工作线程把 64 块纯 CPU 计算压到了 0.2 毫秒出头。可如果这几十个任务不是在埋头算加法，而是在**苦等网络回包**——线程干等 I/O 时怎么办？[第 16 章](../16-io-concurrency/)咱们就把“算力并发”切到“I/O 并发”。
+如果任务的大部分时间都在等网络回包，任务池的并行宽度会限制同时发出的请求数吗？[第 16 章](../16-io-concurrency/)用本地 HTTP 服务来验证。

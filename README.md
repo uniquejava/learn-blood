@@ -10,7 +10,7 @@
 
 ## 快速上手
 
-开始前请安装 [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) 和 Clang 16+。若终端提示找不到 `blood`，请将安装目录（常见为 `~/.blood/bin` 或 `~/.local/blood`）加入 `PATH`。
+开始前请安装 [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) 和 Clang 16+。若终端提示找不到 `blood`，请将安装目录（常见为 `~/.blood/bin` 或 `~/.local/blood`）加入 `PATH`。
 
 1. **克隆仓库，先体验第 1 章成品（`solution/`）**
 
@@ -92,7 +92,7 @@
 | 章 | 实战手册 | 代码 | 你会学到 |
 |---|---|---|---|
 | 15 | [任务池与结构化并发](15-pool/README.md) | [starter](15-pool/starter/) · [solution](15-pool/solution/) | `PoolTasks`、`scope`/`fork`、`par_map` 与 `for_n_bounded`，实测 64 块任务调度成本 |
-| 16 | [等待网络时谁占着线程](16-io-concurrency/README.md) | [starter](16-io-concurrency/starter/) · [solution](16-io-concurrency/solution/) | `http.Client.Reactor` 与 `Tasks` 并发拉取慢速本地服务，16 路 I/O 提速 15× |
+| 16 | [等待网络时谁占着线程](16-io-concurrency/README.md) | [starter](16-io-concurrency/starter/) · [solution](16-io-concurrency/solution/) | `http.Client.Reactor` 与 `Tasks` 并发拉取慢速本地服务，比较不同并行宽度下的耗时 |
 | 17 | [Channel 与背压](17-channel/README.md) | [starter](17-channel/starter/) · [solution](17-channel/solution/) | 有界 `Channel`、`Sink` 引用计数自动收口、背压限流与 `errdefer` 防死锁 |
 | 18 | [共享状态与互斥](18-mutex/README.md) | [starter](18-mutex/starter/) · [solution](18-mutex/solution/) | `Shared<Mutex<T>>` 临界区保护、失败自动解锁与零锁 Channel 独占账本 Actor |
 | 19 | [超时、取消与竞争](19-timeout/README.md) | [starter](19-timeout/starter/) · [solution](19-timeout/solution/) | `race`、`race_ok`、`with_timeout` 与 `scope_token`/`errdefer` 零残留清理 |

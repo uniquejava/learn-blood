@@ -38,7 +38,7 @@ blood run -- trace
 
 打开 [starter/](starter/) 目录，里面放好了四个文件：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson12`、入口 `lesson12.main` 和工具链版本 `0.0.23`。
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson12`、入口 `lesson12.main` 和工具链版本 `0.0.24`。
 - [starter/main.blood](starter/main.blood)：主模块，包含 `twice`、`first_or`、`report` 和 `main` 四个骨架函数（对应 Step 1、Step 2、Step 4）。
 - [starter/trace.blood](starter/trace.blood)：调用顺序观察模块，包含 `trace` 函数骨架（对应 Step 3）。
 - [starter/closures_tests.blood](starter/closures_tests.blood)：独立测试文件，包含 10 条按步骤打好 `@tag` 的单元测试。
@@ -102,7 +102,7 @@ priv fn first_or(scores: Vec<u64>, fallback: () -> u64) -> u64 {
    ```
    如果函数总共就这一个带参数的闭包实参，甚至连空圆括号 `()` 都能一并省掉（比如 `scores.filter { score => score >= 60 }`）。
 3. **零参数闭包和普通代码块**：在[第 10 章](../10-option-result/)我们学过 `??` 只在左边是 `.None` 时才求值右边。当把零参数闭包写进圆括号里时，必须写 `{ => 0 }` 才代表待调用的闭包（光写 `{ 0 }` 是立刻求值的普通代码块）；但换成尾随写法 `first_or(scores) { 0 }` 时，调用形式本身已经提供了闭包上下文，就可以直接省掉 `=>` 了！
-4. **不要把闭包存进局部变量**：Blood 0.0.23 要求闭包字面量直接写进函数调用里，还不能像 Rust 或 Java 那样先写 `let add = { x => x + 2 }` 存进变量再传来传去。要是撞见 `unsupported closure` 报错，改成直接内联即可；多处复用的逻辑直接抽成普通具名函数最省心。
+4. **把闭包存进局部变量**时，Blood 0.0.24 要求闭包不捕获外部变量，并显式标注函数类型。例如 `let add: fn(u64) -> u64 = { x => x + 2 }` 可以保存后再调用 `add(1)`。省略类型写成 `let add = { x => x + 2 }` 会报 `unsupported closure`。需要捕获外部变量时，直接把闭包传给调用它的函数。
 
 ### 怎么验证
 
@@ -149,7 +149,7 @@ priv fn report(scores: Vec<u64>, pass: u64) -> str {
 ### 为什么这样写
 
 1. **捕获外部变量**：在 `{ score => score >= pass }` 和 `{ score => score + bonus }` 里，`score` 是外层方法每轮传进来的参数，而 `pass` 和 `bonus` 来自外层函数作用域——闭包把外部变量带进来一起用，这就叫**捕获**。除了只读外，本例这类同步闭包也能顺手修改外部计数器（如测试里的 `calls += 1`）。
-2. **`filter` 保留元素，`map` 改变元素类型**：`filter` 从 `Vec<u64>` 筛出保留原顺序和重复元素的 `Vec<u64>`；`map` 把每个分数转换成 `"$score 分"`，得到 `Vec<str>`。注意 Blood 0.0.23 的 `Vec.filter` 会把命中元素克隆进一条新向量、`Vec.map` 也会新开一条向量，原来的 `scores` 依然完好（所以如果元素是[第 11 章](../11-ownership/)那种带姓名的 `Student`，要留心复制成本）。
+2. **`filter` 保留元素，`map` 改变元素类型**：`filter` 从 `Vec<u64>` 筛出保留原顺序和重复元素的 `Vec<u64>`；`map` 把每个分数转换成 `"$score 分"`，得到 `Vec<str>`。注意 Blood 0.0.24 的 `Vec.filter` 会把命中元素克隆进一条新向量、`Vec.map` 也会新开一条向量，原来的 `scores` 依然完好（所以如果元素是[第 11 章](../11-ownership/)那种带姓名的 `Student`，要留心复制成本）。
 3. **`any` 找到一个就停，`count` 需要知道总数**：遇到 `[55, 60, 85, 90, 100]` 时，`any { score => score >= 90 }` 看到第 4 个数 `90` 就立刻短路返回 `true`；而 `count` 必须把五项全看一遍。只想知道人数时直接用 `count`，别写成 `scores.filter { … }.len()` 白建一条临时列表。空集合上 `any` 得 `false`，`count` 得 `0`。
 4. **条件头部写闭包记得加括号**：在 `if`、`while`、`match`、`for` 的条件头部调用带尾随闭包的方法时，必须把闭包放回圆括号里，或用外括号把整个调用包住——否则编译器看到 `{` 会以为那是 `if` 的分支代码块！比如测试里的写法：
    ```rust
@@ -324,7 +324,7 @@ Rust    | M55 A55 M60 A60 => true
 | 接收两个数 | `(a, b) -> a + b` | `\|a, b\| a + b` | `{ a, b => a + b }` |
 | 筛选后转换写法 | `scores.stream().filter(...).map(...).toList()` | `scores.iter().copied().filter(...).map(...).collect()` | `scores.filter { ... }.map { ... }` |
 | 在回调里累加计数器 | 不能直接改局部 `int`，只能调捕获对象的方法 | 可变借用计数器（`impl FnMut`） | 同步闭包可直接写 `calls += 1` |
-| 存进局部变量稍后用 | 可存为函数式接口对象 | 可绑定到变量 | 0.0.23 需直接内联在调用处 |
+| 存进局部变量稍后用 | 可存为函数式接口对象 | 可绑定到变量 | 无捕获闭包可存入显式标注的 `fn` 变量 |
 
 想查看标准库 `Vec` 高阶方法的底层源码（重点找 `map` 里的 `push`、`filter` 里的 `clone`、`any` 里的 `break true` 和 `count` 里的累加），可以在 `starter/` 目录运行：
 

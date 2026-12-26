@@ -28,7 +28,7 @@ cat config.out.json
 
 打开 [starter/](starter/) 目录，里面有三个文件：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson03`、入口 `lesson03.main` 和工具链版本 `0.0.23`。
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson03`、入口 `lesson03.main` 和工具链版本 `0.0.24`。
 - [starter/config.json](starter/config.json)：示例输入配置文件 `{"name":"Cyper","port":18766}`。
 - [starter/main.blood](starter/main.blood)：源码骨架，**已经提前保留了结构体定义**：
   ```rust

@@ -28,7 +28,7 @@ blood run
 
 打开 [starter/](starter/) 目录，里面已经准备好了两个文件：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson02`、入口 `lesson02.main` 和工具链版本 `0.0.23`。
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson02`、入口 `lesson02.main` 和工具链版本 `0.0.24`。
 - [starter/main.blood](starter/main.blood)：源码骨架，已经定义好 `priv struct Student { name: str, score: u64 }`，并为 `average`、`index_scores` 和 `main` 留好了 `TODO(Step N)` 占位与分步测试。
 
 先进入 `starter/` 检查初始环境并列出所有测试：

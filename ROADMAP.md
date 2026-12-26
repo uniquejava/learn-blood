@@ -13,7 +13,7 @@
 | 章节 | 解决的核心问题 | 配套对照 / 实验 |
 |---|---|---|
 | [15 · 任务池与结构化并发](15-pool/README.md) | 64 块百万成绩对比串行、原生线程与 `PoolTasks` 调度成本 | `./lab.sh` · Java `ForkJoinPool` / Rust |
-| [16 · 等待网络时谁占着线程](16-io-concurrency/README.md) | 16 路慢速本地 HTTP 请求，实测 `Reactor` 与 `Tasks` 提速 15× | Java 21 虚拟线程 / Go goroutine / Rust |
+| [16 · 等待网络时谁占着线程](16-io-concurrency/README.md) | 16 路慢速本地 HTTP 请求，比较 `Reactor` 与 `Tasks` 在不同并行宽度下的耗时 | Java 21 虚拟线程 / Go goroutine / Rust |
 | [17 · Channel 与背压](17-channel/README.md) | 三段下载流水线，用有界 Channel 锁住峰值并防止报错死锁 | `./lab.sh` · Java `BlockingQueue` / Go / Rust `mpsc` |
 | [18 · 共享状态与互斥](18-mutex/README.md) | 100 元账户并发转出两笔 80 元，对比 `Shared<Mutex<T>>` 与 Channel Actor | `./lab.sh` · Java `synchronized` / Go / Rust `Arc<Mutex<T>>` |
 | [19 · 超时、取消与竞争](19-timeout/README.md) | 双镜像 `race` / `race_ok` 竞速与 `with_timeout` 零残留清理 | Java `Future` / Go `context` / Rust |

@@ -2,9 +2,7 @@
 
 [目录](../README.md#章节目录) · [上一章](../15-pool/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../17-channel/)
 
-[第 15 章](../15-pool/)里，任务池用 12 条工作线程把 64 块纯 CPU 计算压到了 0.2 毫秒出头。可换成**网络请求**，情况立刻掉了个个儿：发一个 HTTP 请求，CPU 真正干活（拼请求头、解 JSON）加起来还不到 1 毫秒，剩下 99% 的时间全在干等对端回包。
-
-这一章我们在本机进程里拉起一个“每条请求固定慢 40 毫秒”的本地图书服务，一次拉取 **16 本书**，把串行请求、`http.Client.Reactor`（`execute_all`）和 `std.tasks.for_n_bounded` 三种写法放在同一台尺子上实测——你会亲眼看到总耗时从 **664 ms** 一路压到 **43 ms**（约 **15.4 倍**提速），哪怕把任务池并行宽度手动压到 `BLOOD_THREADS=2`，16 个并发请求依然只要 **42–44 ms**！
+[第 15 章](../15-pool/)比较了多种 CPU 计算方式。这次我们让本地图书服务在每次响应前等待 40 毫秒，再用串行请求、`http.Client.Reactor` 和 `std.tasks.for_n_bounded` 分别拉取 **16 本书**。把任务池宽度调到 2，观察这 16 个请求的等待时间能否重叠。
 
 > 本章复用[第 08 章](../08-download/)相同的 `http` 包与 `package.lock`，如本机已有缓存可直接离线运行。
 
@@ -15,10 +13,10 @@
 ```text
 width=12
 fetched=8 first=Book #1 last=Book #8
-elapsed=45ms
+elapsed=42ms
 ```
 
-8 条各慢 40 ms 的请求，总共只花了约 **45 ms**！
+核对返回数量和首尾书名。并行宽度 `width` 和用时 `elapsed` 会随运行环境变化。
 
 另外两种模式可以核对 16 本书在串行、`Reactor` 和 `Tasks` 三种写法下的输出一致性，并跑一遍 40 ms 延迟下的完整耗时对比：
 
@@ -37,7 +35,7 @@ blood run --release -- bench
 
 打开 [16-io-concurrency/](.) 目录，看看这一章的完整布局：
 
-- [starter/package.blood](starter/package.blood) 与 [starter/package.lock](starter/package.lock)：声明包名 `lesson16`、工具链 `0.0.23` 与 `http` 依赖（锁文件与第 08 章保持一致）。
+- [starter/package.blood](starter/package.blood) 与 [starter/package.lock](starter/package.lock)：声明包名 `lesson16`、工具链 `0.0.24` 与 `http` 依赖（锁文件与第 08 章保持一致）。
 - [starter/server.blood](starter/server.blood)：**已经完整为你准备好的本地慢速 HTTP 服务**（基于 `http.BoundServer` + `http.WorkerPool` 绑定 `127.0.0.1:0` 动态端口，支持 16 路并发响应 `/books/{id}`，并在客户端结束后自动关闭和回收）。
 - [starter/client.blood](starter/client.blood)：客户端模块，**已经保留好了 `Book` 和 `FetchError` 定义**，留出了 Step 1（`fetch_serial`）和 Step 2（`fetch_reactor`、`fetch_tasks`）的 `TODO`。
 - [starter/main.blood](starter/main.blood)：主程序入口，**已经保留好了 `main()` 与 `http.Client.Reactor` 注入壳**，留出了 Step 3 的 `demo` 与 `compare`。
@@ -259,36 +257,25 @@ tasks count=16 first=Book #1 last=Book #16
 
 ## 实测对比：16 条 40 ms 请求，等待 I/O 时到底发生了什么？
 
-来看 `blood run --release -- bench` 在 16 个并发请求、每个服务端固定睡 40 ms 下的真实耗时。
-
-### 本机实测参考
-
-测试环境：macOS arm64、12 逻辑核（`width=12`）、Blood 0.0.23。对同一个 Release 程序连跑三次：
-
-| 方案 | 第一次 ms | 第二次 ms | 第三次 ms | 中位数 ms | 相对串行加速 |
-|---|---:|---:|---:|---:|---|
-| `serial`（串行 1 路） | 662 | 668 | 664 | **664** | 1.0× |
-| `reactor max=4`（限流 4 路） | 166 | 165 | 166 | **166** | **4.0×** |
-| `reactor max=16`（并发 16 路） | 43 | 42 | 43 | **43** | **15.4×** |
-| `tasks max=16`（任务池 16 路） | 43 | 42 | 45 | **43** | **15.4×** |
-
-再做个更有意思的实验——把环境变量 `BLOOD_THREADS=2` 传给同一个程序，把任务池并行宽度强行压到 **2**：
+在同一目录运行两次基准命令，第二次将任务池宽度限制为 2。
 
 ```sh
+blood run --release -- bench
 BLOOD_THREADS=2 blood run --release -- bench
 ```
 
-实测结果：
+### 本机实测参考
 
-```text
-requests=16 delay_ms=40 width=2
-serial 664ms
-reactor max=4 168ms
-reactor max=16 42ms
-tasks max=16 44ms
-```
+Blood 0.0.24，macOS 15.7.4 arm64。每种宽度下运行同一份 Release 程序三次，取耗时中位数。
 
-**即使 `width=2`，16 条各慢 40 ms 的请求依然在 42–44 ms 内全部回来了！** 如果每条任务都在死死占着仅有的 2 个执行槽位干等网络，那 16 条请求至少得跑 8 轮 = 320 ms。为什么实际只要 1 轮（~43 ms）？
+| 方案 | 默认 `width=12`（ms） | `width=2`（ms） |
+|---|---:|---:|
+| `serial` | 668 | 669 |
+| `reactor max=4` | 167 | 167 |
+| `reactor max=16` | 42 | 43 |
+| `tasks max=16` | 43 | 44 |
+
+如果每个请求在等待网络时一直占用一个执行槽位，两个槽位就得分 8 轮处理 16 个请求，光是服务端延迟就需要 `8 × 40 = 320 ms`。表中两种 16 路并发方案在 `width=2` 时仍接近一轮延迟，说明请求的等待时间发生了重叠。
 
 - **`reactor max=16`**：`http.Client.Reactor` 用非阻塞 I/O 事件循环把 16 条 socket 的读写多路复用到一起，等包期间根本不需要为每条请求霸占执行线程。
 - **`tasks max=16`**：Blood 任务池在遇到标准库 I/O、通道或锁等待时，会把当前任务的**执行槽位（slot）借给其他就绪任务**。不过这里也要说清楚一个细节：`Tasks.width()` 表示的是“允许同时执行 Blood 代码的并发宽度”，阻塞时运行时可能会借助额外的载体线程承接系统调用，所以 `width=2` 说明“仅 2 个执行槽位就能顺利调度 16 个等待 I/O 的任务”，但不代表整个操作系统进程里真的只有 2 条 OS 线程。
@@ -338,7 +325,7 @@ diff -ru starter solution
 - **Rust · 标准库线程 vs Tokio 异步运行时**：
   为了不依赖外网 crate，[compare/std_fetch.rs](compare/std_fetch.rs) 用标准库阻塞线程完成了同构对照；而在真实 Rust 网络服务里，通常会引入 Tokio（`async`/`await` + `tokio::spawn` / `buffer_unordered`）把高并发等待折叠到少量工作线程上的事件循环里。
 
-| 对比维度 | Java 21（虚拟线程） | Go（goroutine） | Rust（Tokio 生态） | Blood 0.0.23（`Reactor` + `Tasks`） |
+| 对比维度 | Java 21（虚拟线程） | Go（goroutine） | Rust（Tokio 生态） | Blood 0.0.24（`Reactor` + `Tasks`） |
 |---|---|---|---|---|
 | 写起来像同步还是异步？ | 同步阻塞写法 | 同步阻塞写法 | 需标记 `async`/`await`（函数染色） | 同步直觉写法（无 `async` 染色） |
 | 批量 HTTP 并发 | 虚拟线程 + `HttpClient` | goroutine + `WaitGroup` / 信号量 | `futures::stream::buffer_unordered` | `http.Client.execute_all` 或 `for_n_bounded` |
