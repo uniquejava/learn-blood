@@ -1,0 +1,28 @@
+namespace lesson21
+
+pub fn page_count(rows: u64) -> u64 {
+    if rows == 0 { 0 } else { (rows - 1) / 25 + 1 }
+}
+
+@derive(Copy, Eq, Hash)
+priv struct StockState { available: u64, reserved: u64 }
+
+@derive(Copy)
+priv enum StockAction { Reserve, Release }
+
+priv fn apply_action(s: StockState, action: StockAction) -> Option<StockState> {
+    match action {
+        .Reserve if s.available > 0 => .Some(StockState { available: s.available - 1, reserved: s.reserved + 1 }),
+        .Release if s.reserved > 0 => .Some(StockState { available: s.available + 1, reserved: s.reserved - 1 }),
+        _ => .None,
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let counts: Vec<str> = []
+    let examples: Vec<u64> = [0, 1, 25, 26]
+    for rows in examples {
+        counts.push("pages($rows)=${page_count(rows)}")
+    }
+    std.sys.Stdio.write_out("${std.text.join(counts, " ")}\n")?
+}

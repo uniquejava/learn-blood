@@ -34,7 +34,7 @@ blood run --release -- bench
 
 打开 [15-pool/](.) 目录，看看这一章的完整布局：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson15`、入口 `lesson15.main` 和工具链版本 `0.0.24`（无外部依赖，离线可运行）。
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson15`、入口 `lesson15.main` 和工具链版本 `0.0.25`（无外部依赖，离线可运行）。
 - [starter/scores.blood](starter/scores.blood)：计算模块，**已经为你保留好了第 14 章写过的 `sum`、`batches`、`sum_serial` 和 `sum_threads`（64 条原生线程对照基线）**，让你把注意力集中在 Step 1（`sum_scope`）和 Step 2（`sum_par_map`、`sum_bounded`）的 `TODO` 上。
 - [starter/main.blood](starter/main.blood)：主程序入口，**已经保留好了 `main()` 模式分发器和 `provide { std.tasks.PoolTasks }` 注入壳**，留出了 Step 3 的 `demo` 与 `compare`。
 - [starter/benchmark.blood](starter/benchmark.blood)：**已经完整保留好的基准测量模块**（预热 5 轮、采样 20 轮、轮换顺序对比 4 种方案）。
@@ -227,14 +227,14 @@ bounded max=4 chunks=64 sum=33800000
 
 ### 本机实测参考
 
-Blood 0.0.24，macOS 15.7.4 arm64，`width=12`。同一份 Release 程序运行三次，每次测量 20 轮，表中取三次 `median_ns` 的中位数。
+Blood 0.0.25，macOS 15.7.4 arm64，`width=12`。同一份 Release 程序运行三次，每次测量 20 轮，表中取三次 `median_ns` 的中位数。
 
 | 方案 | 耗时（ms） | 相对串行的加速比 |
 |---|---:|---:|
-| `serial` | 0.616 | 1.00× |
-| `threads64` | 0.854 | 0.72× |
-| `pool_scope` | 0.196 | 3.14× |
-| `pool_par_map` | 0.209 | 2.95× |
+| `serial` | 0.686 | 1.00× |
+| `threads64` | 1.051 | 0.65× |
+| `pool_scope` | 0.249 | 2.75× |
+| `pool_par_map` | 0.256 | 2.68× |
 
 加速比按原始纳秒数计算，低于 1 表示比串行慢。每块只有 15,625 个数字，新建 64 条原生线程的开销可能抵消并行计算节省的时间。任务池可以复用工作线程。
 
@@ -302,7 +302,7 @@ diff -ru starter solution
 - **Rust · `std::thread::scope`（与生态里的 Rayon）**：
   为了不依赖外网 crate，[compare/pool.rs](compare/pool.rs) 用标准库 `std::thread::scope` 配合 `AtomicUsize` 手写了一个轻量工作池，演示“少量线程抢着消化 64 块任务且零拷贝借用 `&[&[u64]]`”。在实际 Rust 项目里，类似的并行遍历通常会直接引入 Rayon 写 `chunks.par_iter().map(|c| sum(c)).sum()`。
 
-| 对比维度 | Java（`ForkJoinPool`） | Rust（`std::thread::scope` / Rayon） | Blood 0.0.24（`PoolTasks`） |
+| 对比维度 | Java（`ForkJoinPool`） | Rust（`std::thread::scope` / Rayon） | Blood 0.0.25（`PoolTasks`） |
 |---|---|---|---|
 | 生命周期边界 | 需手动 `shutdown()` | `thread::scope` / Rayon 退出即收口 | `scope { ... }` 退出即收口，无需手动停池 |
 | 任务句柄能忘掉不取吗？ | `Future` 可以丢弃不 `get()` | `ScopedJoinHandle` 丢弃也会在 scope 尾自动 join | `Task` 是线性值，未 `join`/`cancel` 直接编不过 |

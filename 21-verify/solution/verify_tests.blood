@@ -1,0 +1,69 @@
+namespace lesson21
+
+@tag("step1")
+test "all rows fit on the pages" (seed: u64, mut random: std.Tape) {
+    let rows = random.pick(1000)
+    let pages = page_count(rows)
+    assert pages * 25 >= rows
+    if rows == 0 {
+        assert pages == 0
+    } else {
+        assert (pages - 1) * 25 < rows
+    }
+}
+
+@tag("step1")
+test "page count handles boundaries without overflow" {
+    assert page_count(0) == 0
+    assert page_count(25) == 1
+    assert page_count(26) == 2
+    assert page_count(std.u64.MAX) == std.u64.MAX / 25 + 1
+}
+
+@derive(Copy)
+priv struct StockModel {}
+
+impl verify.Model<StockState, StockAction> for StockModel {
+    fn init(_m: Self, mut out: Vec<StockState>) {
+        out.push(StockState { available: 3, reserved: 0 })
+    }
+
+    fn actions(_m: Self, s: StockState, mut out: Vec<StockAction>) {
+        if s.available > 0 { out.push(.Reserve) }
+        if s.reserved > 0 { out.push(.Release) }
+    }
+
+    fn step(_m: Self, s: StockState, a: StockAction) -> Option<StockState> {
+        apply_action(s, a)
+    }
+
+    fn check(_m: Self, s: StockState, mut broken: Vec<verify.FailureId>) {
+        if s.available + s.reserved != 3 {
+            broken.push(verify.FailureId.invariant("stock", .Custom("total_changed")))
+        }
+    }
+}
+
+@tag("step2")
+test "reserving and releasing preserve all three copies" {
+    let sp = verify.spec<StockModel, StockState, StockAction>(StockModel {})
+    let space = sp.explore(.{ name: "bookstore" })
+    assert space.states_len() == 4
+    assert space.generated_edges() == 6
+}
+
+@tag("step2")
+test "each action moves one copy or rejects an empty source" {
+    let states = [
+        StockState { available: 3, reserved: 0 },
+        StockState { available: 2, reserved: 1 },
+        StockState { available: 1, reserved: 2 },
+        StockState { available: 0, reserved: 3 },
+    ]
+    assert apply_action(states[0], .Release) == .None
+    assert apply_action(states[3], .Reserve) == .None
+    for i in 0..3 {
+        assert apply_action(states[i], .Reserve) == .Some(states[i + 1])
+        assert apply_action(states[i + 1], .Release) == .Some(states[i])
+    }
+}

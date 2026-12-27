@@ -35,7 +35,7 @@ blood run --release -- bench
 
 打开 [16-io-concurrency/](.) 目录，看看这一章的完整布局：
 
-- [starter/package.blood](starter/package.blood) 与 [starter/package.lock](starter/package.lock)：声明包名 `lesson16`、工具链 `0.0.24` 与 `http` 依赖（锁文件与第 08 章保持一致）。
+- [starter/package.blood](starter/package.blood) 与 [starter/package.lock](starter/package.lock)：声明包名 `lesson16`、工具链 `0.0.25` 与 `http` 依赖（锁文件与第 08 章保持一致）。
 - [starter/server.blood](starter/server.blood)：**已经完整为你准备好的本地慢速 HTTP 服务**（基于 `http.BoundServer` + `http.WorkerPool` 绑定 `127.0.0.1:0` 动态端口，支持 16 路并发响应 `/books/{id}`，并在客户端结束后自动关闭和回收）。
 - [starter/client.blood](starter/client.blood)：客户端模块，**已经保留好了 `Book` 和 `FetchError` 定义**，留出了 Step 1（`fetch_serial`）和 Step 2（`fetch_reactor`、`fetch_tasks`）的 `TODO`。
 - [starter/main.blood](starter/main.blood)：主程序入口，**已经保留好了 `main()` 与 `http.Client.Reactor` 注入壳**，留出了 Step 3 的 `demo` 与 `compare`。
@@ -266,14 +266,14 @@ BLOOD_THREADS=2 blood run --release -- bench
 
 ### 本机实测参考
 
-Blood 0.0.24，macOS 15.7.4 arm64。每种宽度下运行同一份 Release 程序三次，取耗时中位数。
+Blood 0.0.25，macOS 15.7.4 arm64。每种宽度下运行同一份 Release 程序三次，取耗时中位数。
 
 | 方案 | 默认 `width=12`（ms） | `width=2`（ms） |
 |---|---:|---:|
-| `serial` | 668 | 669 |
-| `reactor max=4` | 167 | 167 |
-| `reactor max=16` | 42 | 43 |
-| `tasks max=16` | 43 | 44 |
+| `serial` | 662 | 664 |
+| `reactor max=4` | 166 | 167 |
+| `reactor max=16` | 42 | 42 |
+| `tasks max=16` | 42 | 43 |
 
 如果每个请求在等待网络时一直占用一个执行槽位，两个槽位就得分 8 轮处理 16 个请求，光是服务端延迟就需要 `8 × 40 = 320 ms`。表中两种 16 路并发方案在 `width=2` 时仍接近一轮延迟，说明请求的等待时间发生了重叠。
 
@@ -325,7 +325,7 @@ diff -ru starter solution
 - **Rust · 标准库线程 vs Tokio 异步运行时**：
   为了不依赖外网 crate，[compare/std_fetch.rs](compare/std_fetch.rs) 用标准库阻塞线程完成了同构对照；而在真实 Rust 网络服务里，通常会引入 Tokio（`async`/`await` + `tokio::spawn` / `buffer_unordered`）把高并发等待折叠到少量工作线程上的事件循环里。
 
-| 对比维度 | Java 21（虚拟线程） | Go（goroutine） | Rust（Tokio 生态） | Blood 0.0.24（`Reactor` + `Tasks`） |
+| 对比维度 | Java 21（虚拟线程） | Go（goroutine） | Rust（Tokio 生态） | Blood 0.0.25（`Reactor` + `Tasks`） |
 |---|---|---|---|---|
 | 写起来像同步还是异步？ | 同步阻塞写法 | 同步阻塞写法 | 需标记 `async`/`await`（函数染色） | 同步直觉写法（无 `async` 染色） |
 | 批量 HTTP 并发 | 虚拟线程 + `HttpClient` | goroutine + `WaitGroup` / 信号量 | `futures::stream::buffer_unordered` | `http.Client.execute_all` 或 `for_n_bounded` |

@@ -35,7 +35,7 @@ blood run --release -- bench
 
 打开 [14-threads/](.) 目录，看看这一章的完整文件布局：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson14`、入口 `lesson14.main` 和工具链版本 `0.0.24`。
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson14`、入口 `lesson14.main` 和工具链版本 `0.0.25`。
 - [starter/scores.blood](starter/scores.blood)：并发计算模块，**已经提前为你保留好了 `@derive(Copy) priv struct Report { total: u64, fallback: u64 }`**，留出了 Step 1（`sum`、`batches`）和 Step 2（`parallel`）的 `TODO`。
 - [starter/main.blood](starter/main.blood)：主程序入口，**已经保留好了 `main()` 模式分发器（调度 `demo`、`denied`、`compare`、`bench` 四种模式）**，留出了 Step 3 要实现的 `demo`、`denied` 和 `compare`。
 - [starter/benchmark.blood](starter/benchmark.blood)：**已经完整保留好的基准测量模块**（包含 `serial` 基线、预热 5 轮、测 20 轮与轮换测量顺序）。
@@ -284,15 +284,15 @@ blood run --release -- bench
 
 ### 本机实测参考
 
-Blood 0.0.24，macOS 15.7.4 arm64。同一份 Release 程序运行三次，每次测量 20 轮，表中取三次 `median_ns` 的中位数。
+Blood 0.0.25，macOS 15.7.4 arm64。同一份 Release 程序运行三次，每次测量 20 轮，表中取三次 `median_ns` 的中位数。
 
 | 新建工作线程 | 耗时（ms） | 相对主线程的加速比 |
 |---:|---:|---:|
-| 0（主线程直接算） | 0.637 | 1.00× |
-| 1 | 0.626 | 1.02× |
-| 2 | 0.480 | 1.33× |
-| 4 | 0.403 | 1.58× |
-| 8 | 0.338 | 1.89× |
+| 0（主线程直接算） | 0.723 | 1.00× |
+| 1 | 0.690 | 1.05× |
+| 2 | 0.577 | 1.25× |
+| 4 | 0.530 | 1.36× |
+| 8 | 0.400 | 1.81× |
 
 加速比用主线程耗时除以各档耗时，按原始纳秒数计算。增加线程也增加了创建、等待和汇总的开销，多个核心还会争用内存带宽。`0` 和 `1` 档都只有一条线程算分，差值也会受调度和缓存影响，不能直接当作启动线程的成本。
 
@@ -377,7 +377,7 @@ diff -ru starter solution
   ```
   Rust 靠 `move ||` 闭包捕获把向量带进线程；`Builder::spawn` 失败只返回 `io::Error`，不直接附带退回向量；且就算把 `JoinHandle` 丢掉不调 `join()` 也能编译通过（线程会变成后台分离状态）。
 
-| 对比维度 | Java 17 示例 | Rust 示例 | Blood 0.0.24 示例 |
+| 对比维度 | Java 17 示例 | Rust 示例 | Blood 0.0.25 示例 |
 |---|---|---|---|
 | 启动后主线程还能读原变量吗？ | 能读，全靠程序员自律别乱改 | 向量已移进闭包，主线程不能再碰 | 向量已作为参数移交，主线程不能再碰 |
 | 谁来把关跨线程安全？ | 本例靠各自独占数组的约定 | 编译器检查 `Send` 和生命周期等约束 | 编译器检查参数和返回值的 `Portable` 等约束 |

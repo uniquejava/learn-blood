@@ -1,6 +1,15 @@
 namespace lesson19
 
 @tag("step1")
+test "race picks the faster backup with a deterministic scheduler" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let primary = MirrorSpec { name: "primary", delay_ms: 40, ok: true, body: "from-primary" }
+        let backup = MirrorSpec { name: "backup", delay_ms: 10, ok: true, body: "from-backup" }
+        assert race_mirrors(primary, backup)? == "from-backup"
+    }
+}
+
+@tag("step1")
 test "race returns the faster healthy mirror" {
     provide { std.tasks.PoolTasks } {
         let primary = MirrorSpec { name: "primary", delay_ms: 80, ok: true, body: "from-primary" }

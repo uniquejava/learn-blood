@@ -36,7 +36,7 @@ blood run -- compare
 
 打开 [18-mutex/](.) 目录，看看这一章的完整布局：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson18`、入口 `lesson18.main` 和工具链版本 `0.0.24`（无外部依赖，离线可运行）。
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson18`、入口 `lesson18.main` 和工具链版本 `0.0.25`（无外部依赖，离线可运行）。
 - [starter/ledger.blood](starter/ledger.blood)：核心账本模块，**已经为你保留好了 `Account`、`InsufficientFunds`、`LedgerReport` 以及单次扣款逻辑 `withdraw`**，留出了 Step 1（`run_mutex`）和 Step 2（`run_actor`）的 `TODO`。
 - [starter/main.blood](starter/main.blood)：主程序入口，**已经保留好了 `main()` 模式分发器（带 `provide { std.tasks.PoolTasks }`）**，留出了 Step 3 的 `demo` 与 `compare`。
 - [starter/mutex_tests.blood](starter/mutex_tests.blood)：独立测试文件，包含 6 条分步单元测试（涵盖双人抢 80 元、十人抢 20 元、失败扣款自动解锁、空请求列表）。
@@ -126,7 +126,7 @@ priv fn run_mutex(initial: u64, amounts: Vec<u64>) -> LedgerReport needs { std.t
 1. **为什么把“查余额 → 扣款 → 记流水”整个放进 `with_mutex`？**
    只有在持锁期间把检查（`acc.balance < amount`）和修改（`acc.balance -= amount` + `acc.log.push(amount)`）合成同一个不可打断的临界区，才不会出现“两个任务同时看见余额 100，然后一起扣成负数”的竞态。
 2. **扣款失败不会导致死锁或锁中毒**：
-   当余额不足、`withdraw` 抛出 `InsufficientFunds` 时，`Shared.with_mutex` 会立刻自动释放锁并把错误透传出来；外层用 `try { ... }` 块接住转成 `Result`，后续任务照常拿锁扣款！（注意 Blood 0.0.24 里需要写成 `try { Shared.with_mutex(...) { ... } }` 块形式。）
+   当余额不足、`withdraw` 抛出 `InsufficientFunds` 时，`Shared.with_mutex` 会立刻自动释放锁并把错误透传出来；外层用 `try { ... }` 块接住转成 `Result`，后续任务照常拿锁扣款！（注意 Blood 0.0.25 里需要写成 `try { Shared.with_mutex(...) { ... } }` 块形式。）
 3. **为什么 `try_unwrap_mutex` 还要处理 `.Err(shared)` 分支？**
    因为 `Shared<Mutex<T>>` 是线性值！就算我们确定所有子任务都已经释放了各自的份额、拆箱一定成功，编译器仍要求在 `.Err(shared)` 分支里把退回来的线性 `shared` 妥善消费掉（`Shared.release_mutex(move shared)`），绝不留半点泄漏隐患。
 
@@ -380,7 +380,7 @@ diff -ru starter solution
 - **Rust · `Arc<Mutex<Account>>` vs `mpsc` Actor**：
   [compare/ledger.rs](compare/ledger.rs) 和 Blood 一样**把数据关进锁的类型里**——不先加锁根本拿不到 `&mut Account`。区别在于 Rust 用 `MutexGuard` RAII 令牌（可能因为 panic 触发锁中毒 `.unwrap()`），而 Blood 用 `with_mutex { mut acc => ... }` 回调闭包自动限定持锁范围，绝不可能把锁句柄一不小心带出临界区或长期攥着不放。
 
-| 对比维度 | Java（`synchronized`） | Go（`sync.Mutex`） | Rust（`Arc<Mutex<T>>`） | Blood 0.0.24（`Shared<Mutex<T>>`） |
+| 对比维度 | Java（`synchronized`） | Go（`sync.Mutex`） | Rust（`Arc<Mutex<T>>`） | Blood 0.0.25（`Shared<Mutex<T>>`） |
 |---|---|---|---|---|
 | 锁和数据的绑定关系 | 松散约定，易漏加锁 | 松散约定，靠 `-race` 兜底 | 类型系统强绑定 | 类型系统强绑定 |
 | 怎么保证解锁？ | `synchronized` 块自动解 | `defer mu.Unlock()` | `MutexGuard` 离开作用域 drop | `with_mutex { ... }` 闭包退出/失败自动解 |

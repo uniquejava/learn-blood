@@ -2,7 +2,9 @@
 
 [目录](../README.md#章节目录) · [上一章](../06-api/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../08-download/)
 
-这一章我们引入 `bsqlite` 包，在内存数据库里建一张图书表，一口气跑通建表、参数化插入、查询、更新与删除，同时学会用 `defer` 搭配 `move` 在任何退出路径上稳稳关掉数据库连接。
+这一章我们引入高层 `sql` 与 `sql.sqlite` 包，用 `@derive(sql.Row)` 让编译器自动把查询结果映射成 `Book` 结构体，再通过 `provide { std.sys.Clock.Live, sql.sqlite.Memory }` 一行切到内存数据库，免去手写结果集下标解析和手动关闭连接。
+
+> 如果想看看更底层的 `bsqlite` 连接管理、事务回滚与 `defer bsqlite.Database.close(move db)` 写法，我们在终极实战[第 20 章](../20-bookstore/)还会亲手演练。
 
 ## 先看成品效果
 
@@ -27,11 +29,11 @@ blood run
 
 打开 [starter/](starter/) 目录，里面有三个文件：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明外部依赖 `bsqlite`（`source: .Blood`，需要 `.Clock`、`.Fs`、`.Stdio` 能力）。
-- [starter/package.lock](starter/package.lock)：依赖锁文件，固定 `bsqlite` 的精确版本。
-- [starter/main.blood](starter/main.blood)：源码骨架，留好了 `read_title`、`demo`、`main` 的 `TODO(Step N)` 占位与两条分步测试。
+- [starter/package.blood](starter/package.blood)：包清单，声明直接依赖 `sql`（`caps: [.Clock]`）与 `sql.sqlite`（`caps: [.Clock, .Fs, .Stdio]`），并通过 `grants` 显式放行 `sql.sqlite -> bsqlite` 的传递能力（`[.Clock, .Fs, .Stdio]`）。
+- [starter/package.lock](starter/package.lock)：依赖锁文件，固定 `sql`、`sql.sqlite` 和 `bsqlite` 的精确版本。
+- [starter/main.blood](starter/main.blood)：源码骨架，已保留 `@derive(sql.Row) priv struct Book { id: i64, title: str }`，留好了 `read_title`、`demo`、`main` 的 `TODO(Step N)` 占位与两条分步测试。
 
-> **关于联网拉取依赖的说明**：本章依赖外部包 `bsqlite`。首次运行 `blood check` / `blood test` / `blood run` 时需要联网从 GitHub 拉取并缓存依赖；缓存到本地后就可以离线运行了。
+> **关于联网拉取依赖的说明**：本章依赖外部包 `sql` 与 `sql.sqlite`。首次运行 `blood check` / `blood test` / `blood run` 时需要联网从 GitHub 拉取并缓存依赖；缓存到本地后就可以凭 `package.lock` 离线运行了。
 
 先进入 `starter/` 检查起步状态：
 
@@ -50,29 +52,28 @@ blood test --list
 
 ---
 
-## Step 1：实现 `read_title`——查询第一行书名并处理空表
+## Step 1：实现 `read_title`——用 `sql.query_as<Book>` 映射查询结果
 
 ### 改哪里
 
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 1)` 注释的 `read_title` 函数。
+打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 1)` 注释的 `read_title` 函数（上方已经为你定义好了 `@derive(sql.Row) priv struct Book { id: i64, title: str }`）。
 
 ### 写什么
 
 把 `read_title` 补全如下：
 
 ```rust
-priv fn read_title(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rows = db.query("SELECT title FROM books WHERE id = 1")?
-    let .Some(cell) = rows.cell(0, 0) else { return "(empty)" }
-    cell.as_str() ?? "(not text)"
+priv fn read_title() -> str needs { sql.Db } fails { sql.Error } {
+    let books = sql.query_as<Book>("SELECT id, title FROM books WHERE id = ?", [sql.int(1)])?
+    if books.is_empty() { "(empty)" } else { books[0].title.clone() }
 }
 ```
 
 ### 为什么这样写
 
-1. **为什么参数写 `mut db: bsqlite.Database`**：我们在[第 01 章](../01-guess/)和[第 04 章](../04-todo/)见过可变借用参数——因为执行 SQL 查询会改变数据库连接内部状态，所以参数和后续调用点都要显式标出 `mut`。
-2. **用 `let ... else` 区分“查无此行”**：把记录删掉之后，`SELECT title FROM books WHERE id = 1` 本身依然执行成功，只是返回空结果集，`rows.cell(0, 0)` 会返回 `Option` 枚举的 `.None`。这里的 `let .Some(cell) = rows.cell(0, 0) else { return "(empty)" }` 会在取不到第一行第一列时立刻早返回 `"(empty)"`。
-3. **用 `??` 给类型转换兜底**：我们在[第 01 章](../01-guess/)用过 `??` 运算符（左边是 `.None` 或失败时，改用右边的值）。`cell.as_str()` 会把单元格里的文本取出，万一列里存的不是文本类型，就用 `?? "(not text)"` 兜底返回说明文本。（如果在真实业务里，某本书的书名本身就可能叫 `"(empty)"`，那更严谨的做法是把返回类型改成 `Option<str>`。）
+1. **用 `@derive(sql.Row)` 替代手拆单元格**：只要给 `Book` 挂上 `@derive(sql.Row)`，Blood 编译器就会在编译期生成从查询行到 `Book` 字段的映射代码。调用 `sql.query_as<Book>(...)` 直接返回 `Vec<Book>`，字段名和类型都由编译器把关。
+2. **用 `needs { sql.Db }` 声明数据库能力**：和前面章节的 `std.sys.Fs` 一样，`read_title` 不关心底层连的是内存 SQLite、磁盘 SQLite 还是 PostgreSQL——它只声明自己需要 `sql.Db` 服务，具体实现交给调用方的 `provide` 注入。
+3. **空表判断简单明了**：查不到 `id = 1` 时，`sql.query_as<Book>` 不会报错，而是返回空 `Vec<Book>`，用 `if books.is_empty()` 返回 `"(empty)"` 即可；查到时用 `books[0].title.clone()` 取回书名。（真实业务里如果书名本身可能叫 `"(empty)"`，更严谨的做法是返回 `Option<str>`。）
 
 ### 怎么验证
 
@@ -82,14 +83,15 @@ priv fn read_title(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails {
 blood test --tag step1
 ```
 
-预期 1 条测试通过（`passed=1 failed=0`），验证空表查询返回 `"(empty)"`，插入记录后能正确读回文本。
+预期 1 条测试通过（`passed=1 failed=0`）：库里只有 `id = 2` 时返回 `"(empty)"`，插入 `id = 1` 后能准确读回 `"Blood"`。
 
 > **常见小坑**
-> - 注意 `rows.cell(0, 0)` 的行列下标都从 `0` 开始，且当查询结果为空时它返回的是 `.None`，而不是报错，因此不要在 `rows.cell(0, 0)` 后面加 `?`。
+> - `SELECT id, title` 的列名和顺序要与 `@derive(sql.Row)` 结构体 `Book { id: i64, title: str }` 对齐。
+> - 不要漏掉 `books[0].title.clone()` 里的 `.clone()`：直接从 `Vec` 索引出的字符串是借用视图，返回给调用方需要一份拥有所有权的 `str`。
 
 ---
 
-## Step 2：实现 `demo`——用 `defer` 护航并用参数绑定跑通增删改查
+## Step 2：实现 `demo`——参数绑定跑通增删改查
 
 ### 改哪里
 
@@ -100,31 +102,26 @@ blood test --tag step1
 把 `demo` 补全如下：
 
 ```rust
-priv fn demo(title: str) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let db = bsqlite.Database.open_memory_rw()?
-    defer bsqlite.Database.close(move db)
-
-    let _ = db.exec("CREATE TABLE books(id INTEGER PRIMARY KEY, title TEXT NOT NULL)")?
-    let params: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text(title)]
-    let _ = db.exec_params("INSERT INTO books VALUES (1, ?)", params.view_of())?
-    let before = read_title(mut db)?
-    let _ = db.exec("UPDATE books SET title = 'Blood 2' WHERE id = 1")?
-    let after = read_title(mut db)?
-    let _ = db.exec("DELETE FROM books WHERE id = 1")?
-    [before, after, read_title(mut db)?]
+priv fn demo(title: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("CREATE TABLE books(id INTEGER PRIMARY KEY, title TEXT NOT NULL)")?
+    let _ = sql.exec("INSERT INTO books(id, title) VALUES (?, ?)", [sql.int(1), sql.text(title)])?
+    let before = read_title()?
+    let _ = sql.exec("UPDATE books SET title = ? WHERE id = ?", [sql.text("Blood 2"), sql.int(1)])?
+    let after = read_title()?
+    let _ = sql.exec("DELETE FROM books WHERE id = ?", [sql.int(1)])?
+    [before, after, read_title()?]
 }
 ```
 
 ### 为什么这样写
 
-1. **用 `defer bsqlite.Database.close(move db)` 保证连接必关**：`defer` 会把关闭数据库的语句挂在当前函数作用域退出时自动执行——无论函数是正常走到最后一行返回，还是半路被某个 `?` 提前打断退出，连接都会稳稳关闭。注意里面的 `move db`：因为关闭连接要消耗并释放它，这里用 `move` 把 `db` 的所有权正式交给 `close`（所有权转移规则会在[第 11 章](../11-ownership/)详述）。
-2. **用 `OwnedVal.text(title)` 参数绑定防注入**：如果传入的书名叫 `"O'Reilly"` 或 `"Reader's Guide"`，直接拼 SQL 字符串肯定会因为单引号导致语法错误甚至 SQL 注入。用 `[bsqlite.OwnedVal.text(title)]` 构造参数列表，再通过 `params.view_of()` 借给 `exec_params` 填入 SQL 里的占位符 `?`，驱动会自动安全地处理所有特殊字符。
-3. **分清同一行里的两个 `?`**：
+1. **DDL 用 `exec_script`，DML 用 `exec` + 参数数组**：建表语句直接交给 `sql.exec_script(...)`；带参数的插入、更新、删除统一交给 `sql.exec(query, [...])`，用 `sql.int(...)` 与 `sql.text(...)` 构造参数数组。即使传入 `"O'Reilly"` 这类带单引号的书名，也不会出错或引发 SQL 注入。
+2. **分清同一行里的两个 `?`**：
    ```rust
-   let _ = db.exec_params("INSERT INTO books VALUES (1, ?)", params.view_of())?
+   let _ = sql.exec("INSERT INTO books(id, title) VALUES (?, ?)", [sql.int(1), sql.text(title)])?
    ```
-   字符串里面的 `?` 是 SQLite 的参数占位符；而行尾那个 `?` 是 Blood 的错误传播运算符。
-4. **测试里为什么写 `provide { std.sys.MemFs }`**（来自[第 03 章](../03-config/)的技巧）：`bsqlite` 在包声明里需要 `std.sys.Fs` 能力，在测试中用 `provide { std.sys.MemFs }` 提供内存文件系统替身，就能零磁盘副作用地跑通全套测试。
+   字符串里的 `?` 是 SQL 参数占位符；行尾的 `?` 是 Blood 的错误传播运算符。
+3. **免传连接句柄，也免手动关闭**：因为数据库实例由外层 `provide { std.sys.Clock.Live, sql.sqlite.Memory }` 统一提供，`demo` 和 `read_title` 的参数列表非常清爽；作用域结束时，`sql.sqlite.Memory` 会自动释放内存数据库。
 
 ### 怎么验证
 
@@ -134,15 +131,15 @@ priv fn demo(title: str) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error 
 blood test --tag step2
 ```
 
-预期 1 条测试通过：它专门传入带单引号的 `"O'Reilly"`，验证三个时刻依次返回 `"O'Reilly"`、`"Blood 2"` 和 `"(empty)"`。
+预期 1 条测试通过：它专门传入带单引号的 `"O'Reilly"`，断言 `states == ["O'Reilly", "Blood 2", "(empty)"]`。
 
 > **常见小坑**
-> - 调用 `read_title(mut db)?` 时别漏掉调用处的 `mut`；否则编译器会报错提示缺少可变借用标记。
-> - `db.exec(...)` 会返回受影响行数等值，所以前面用 `let _ = ...?` 显式忽略返回值。
+> - `sql.exec(...)` 会返回受影响行数等元数据，因此前面用 `let _ = ...?` 显式忽略返回值。
+> - `sql.sqlite.Memory` 在 Blood 0.0.25 中需要同时提供 `std.sys.Clock.Live`，测试和 `main` 里都要写 `provide { std.sys.Clock.Live, sql.sqlite.Memory }`。
 
 ---
 
-## Step 3：实现 `main`——格式化输出三阶段结果
+## Step 3：实现 `main`——注入内存数据库并打印结果
 
 ### 改哪里
 
@@ -153,16 +150,18 @@ blood test --tag step2
 把 `main` 补全为：
 
 ```rust
-pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error, std.sys.IoError } {
-    let states = demo("Blood")?
-    std.sys.Stdio.write_out("${std.text.join(states, " -> ")}\n")?
+pub fn main() needs { std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        let states = demo("Blood")?
+        std.sys.Stdio.write_out("${std.text.join(states, " -> ")}\n")?
+    }
 }
 ```
 
 ### 为什么这样写
 
-1. **组合两类能力与两类错误**：`main` 自己要打印终端（`std.sys.Stdio`，可能出 `IoError`），同时调用了需要 `std.sys.Fs` 的 `demo`（可能出 `bsqlite.Error`），因此签名把两套 `needs` 和两套 `fails` 合并声明出来。
-2. **用 `std.text.join` 拼接状态列表**：`demo("Blood")?` 返回一个包含三个元素的 `Vec<str>`，传给 `std.text.join(states, " -> ")` 就能用 `" -> "` 一行拼成清晰的演变过程。
+1. **在边界处装配依赖**：`main()` 只需对外声明 `needs { std.sys.Stdio }`，把 `Clock.Live` 和 `sql.sqlite.Memory` 在 `provide` 块里一次性装配好，`demo` 和 `read_title` 就能直接运行在内存 SQLite 上。
+2. **用 `std.text.join` 拼接状态列表**：`demo("Blood")?` 返回三个阶段的 `Vec<str>`，用 `" -> "` 一行拼成清晰的演变输出。
 
 ### 怎么验证
 
@@ -202,7 +201,7 @@ diff -u main.blood ../solution/main.blood
 
 ## Java / Rust 对照
 
-把“开内存库、建表、参数化插入并自动关闭连接”放在三种语言里对照一下：
+把“开内存 SQLite、建表、参数化插入并把查询结果映射为结构体”放在三种语言里对照一下：
 
 ```java
 // Java (JDBC)
@@ -210,9 +209,16 @@ try (var db = DriverManager.getConnection("jdbc:sqlite::memory:")) {
     try (var ddl = db.createStatement()) {
         ddl.execute("CREATE TABLE books(id INTEGER PRIMARY KEY, title TEXT NOT NULL)");
     }
-    try (var stmt = db.prepareStatement("INSERT INTO books VALUES (1, ?)")) {
-        stmt.setString(1, title);
+    try (var stmt = db.prepareStatement("INSERT INTO books(id, title) VALUES (?, ?)")) {
+        stmt.setInt(1, 1);
+        stmt.setString(2, title);
         stmt.executeUpdate();
+    }
+    try (var ps = db.prepareStatement("SELECT id, title FROM books WHERE id = ?")) {
+        ps.setInt(1, 1);
+        try (var rs = ps.executeQuery()) {
+            // 手动从 ResultSet 读出列并构造 record Book
+        }
     }
 }
 ```
@@ -221,11 +227,14 @@ try (var db = DriverManager.getConnection("jdbc:sqlite::memory:")) {
 // Rust (rusqlite)
 let db = Connection::open_in_memory()?;
 db.execute("CREATE TABLE books(id INTEGER PRIMARY KEY, title TEXT NOT NULL)", [])?;
-db.execute("INSERT INTO books VALUES (1, ?1)", params![title])?;
-// Connection 实现 Drop，离开作用域自动关闭
+db.execute("INSERT INTO books(id, title) VALUES (?1, ?2)", params![1, title])?;
+let mut stmt = db.prepare("SELECT id, title FROM books WHERE id = ?1")?;
+let books: Vec<Book> = stmt.query_map([1], |row| Ok(Book { id: row.get(0)?, title: row.get(1)? }))?
+    .collect::<Result<_, _>>()?;
 ```
 
-- **资源清理时机**：Java 依赖 `try-with-resources` 代码块缩进；Rust 依赖结构体实现 `Drop` 在离开作用域时自动清理；Blood 则用 `defer bsqlite.Database.close(move db)` 显式把清理动作注册到作用域末尾，不用额外套一层缩进，而且 `move db` 在编译器层面保证了关闭后不会再被误用。
+- **行映射与依赖注入**：JDBC 和 `rusqlite` 默认都要手写列映射闭包（或借助 ORM / 宏），且要显式传递连接对象；Blood 内置的 `@derive(sql.Row)` 在编译期生成 `sql.query_as<Book>` 映射，再配合 `provide { std.sys.Clock.Live, sql.sqlite.Memory }`，业务函数甚至不用关心连接从哪来、何时关。
+- **想看底层控制？** Blood 也没有把底层能力藏死——到了[第 20 章 · 本地图书订购服务](../20-bookstore/)，我们会直接使用 `bsqlite` 处理显式事务回滚、`Shared<Mutex<bsqlite.Database>>` 并发保护以及 `defer bsqlite.Database.close(move db)` 线性资源释放。
 
 ---
 
@@ -233,7 +242,7 @@ db.execute("INSERT INTO books VALUES (1, ?1)", params![title])?;
 
 试着在 `starter/main.blood` 上完成下面两个小练习：
 
-1. **更新语句也用参数绑定**：把 `demo` 里的 `UPDATE` 语句改成 `exec_params`，新书名换用带单引号的 `"Beginner's Guide"`。记得把 `step2` 测试里 `states[1]` 的断言同步改成 `"Beginner's Guide"`。
-   - **自测**：运行 `blood test` 确认带单引号的更新结果同样能安全入库并读回。
-2. **多插一条记录**：再插入一条 `id` 为 `2` 的书，删掉 `id = 1` 后按 `ORDER BY id` 查询所有书名，验证结果集里只剩下第 2 本书。
-   - **自测**：编写一条测试验证上述行为，运行 `blood test` 验收。
+1. **一次插两本书并按 `id` 排序查询**：仿照官方 README 的批量插入写法，用一条 `INSERT INTO books(id, title) VALUES (?, ?), (?, ?)` 插入两条记录，再用 `sql.query_as<Book>("SELECT id, title FROM books ORDER BY id", [])?` 一次性取回整个 `Vec<Book>`。
+   - **自测**：编写测试验证 `books.len() == 2` 且顺序正确，运行 `blood test` 验收。
+2. **用 `sql.query_as<Book>` 做条件过滤**：插入两本价格或书名不同的书（可在 `Book` 与表结构里加一列 `price: i64`），查出高于指定价格的记录。
+   - **自测**：运行 `blood test` 验证返回数量与字段值都匹配。

@@ -38,7 +38,7 @@ blood run
 
 打开 [11-ownership/](.)，除了 [starter/](starter/) 和 [solution/](solution/)，这一章还多了一套编译错误实验和跨语言对照目录：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson11`、入口 `lesson11.main` 和工具链版本 `0.0.24`。
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson11`、入口 `lesson11.main` 和工具链版本 `0.0.25`。
 - [starter/main.blood](starter/main.blood)：源码骨架，**已经提前保留好了 `@derive(Copy) priv struct Grade { points: u64 }` 和 `priv struct Student { name: str, grade: Grade }`**，以及 `TODO(Step 1)` ~ `TODO(Step 3)`。
 - [starter/ownership_tests.blood](starter/ownership_tests.blood)：独立测试文件，包含 6 条分步单元测试（涵盖视图结束时机、`Copy` 独立性、`clone` 编辑、新旧索引互不干扰、`get_cloned` 跨越修改、空班级）。
 - [lab.sh](lab.sh) 与 [labs/](labs/)：六个“故意写错 + 对应修正”的所有权编译错误实验（位于章根目录）。
@@ -74,7 +74,7 @@ priv struct Grade { points: u64 }
 priv struct Student { name: str, grade: Grade }
 ```
 
-建好 `Vec<Student>` 之后，列表拥有每个学生，学生又拥有自己的姓名和分数。`Grade` 挂上了 `@derive(Copy)`，赋值时会自动按位拷贝一份，改新变量不会牵连原变量；而 `Student` 里面装着 `str`，不能派生 `Copy`（也不需要手动写 `@derive(Clone)`，在 Blood 0.0.24 中只要字段都可克隆，普通结构体天然支持 `.clone()`）。
+建好 `Vec<Student>` 之后，列表拥有每个学生，学生又拥有自己的姓名和分数。`Grade` 挂上了 `@derive(Copy)`，赋值时会自动按位拷贝一份，改新变量不会牵连原变量；而 `Student` 里面装着 `str`，不能派生 `Copy`（也不需要手动写 `@derive(Clone)`，在 Blood 0.0.25 中只要字段都可克隆，普通结构体天然支持 `.clone()`）。
 
 ### 改哪里
 

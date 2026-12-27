@@ -1,0 +1,26 @@
+namespace lesson21
+
+pub fn page_count(rows: u64) -> u64 {
+    // TODO(Step 1): Round up to pages of 25 without overflowing.
+    rows / 25
+}
+
+@derive(Copy, Eq, Hash)
+priv struct StockState { available: u64, reserved: u64 }
+
+@derive(Copy)
+priv enum StockAction { Reserve, Release }
+
+priv fn apply_action(s: StockState, action: StockAction) -> Option<StockState> {
+    // TODO(Step 2): Move one copy between pools, or return .None if unavailable.
+    .None
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let counts: Vec<str> = []
+    let examples: Vec<u64> = [0, 1, 25, 26]
+    for rows in examples {
+        counts.push("pages($rows)=${page_count(rows)}")
+    }
+    std.sys.Stdio.write_out("${std.text.join(counts, " ")}\n")?
+}

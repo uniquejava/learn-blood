@@ -1,6 +1,6 @@
 # 20 · 终极综合实战：本地图书订购服务
 
-[目录](../README.md#章节目录) · [上一章](../19-timeout/) · [练习起点](starter/) · [参考答案](solution/) · [进阶加练](../ROADMAP.md)
+[目录](../README.md#章节目录) · [上一章](../19-timeout/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../21-verify/)
 
 走完前 19 章，你手里已经攒齐了一整套 Blood 工程工具箱：JSON 编解码、多文件包、HTTP API 契约、SQLite 参数绑定与事务、作用域依赖注入、显式错误处理、所有权与线性资源、任务池并发、`Shared<Mutex<T>>` 互斥保护以及 `with_timeout` 超时取消。
 
@@ -496,7 +496,7 @@ diff -ru starter solution
 | 你在本章写下的代码 | 对应的前置章节 |
 |---|---|
 | `models.blood` 的 `@derive(std.Json)` 与中文 `catalog.json` | [第 03 章](../03-config/) · [第 04 章](../04-todo/) |
-| `store.blood` 的 `bsqlite` 参数绑定与 `db.transaction` 回滚 | [第 07 章](../07-sqlite/) |
+| `store.blood` 的参数绑定（升级为底层 `bsqlite` + `db.transaction` 回滚） | [第 07 章](../07-sqlite/) |
 | `shipping.blood` 的 `shareable service`、`layer` 与 `provide` 切换 | [第 09 章](../09-injection/) |
 | `StoreError` 枚举、`try` / `catch` 与 `impl http.Status` | [第 10 章](../10-option-result/) |
 | `service.blood` 的 `@derive(http.Api)` 与 `http.Call.Loopback` | [第 06 章](../06-api/) |
@@ -507,7 +507,7 @@ diff -ru starter solution
 
 ## 课后挑战
 
-恭喜通关全部 20 章！如果你还想继续把这座图书订购服务打磨得更像真实线上系统，可以试试下面三个延伸改造：
+恭喜通关前 20 章！接下来可以先进入[第 21 章 · 属性测试与模型检查](../21-verify/)，补齐 Blood 最具特色的 `std.Tape` 随机属性测试与 `pkg/verify` 有限状态证明；如果想继续把这座图书订购服务打磨得更像真实线上系统，也可以试试下面三个延伸改造：
 
 1. **增加 `GET /orders` 订单列表接口**：在 `store.blood` 增加 `list_orders`，在 `BookstoreApi` 挂上 `@http.get(path: "/orders")`，再补一条 `http.Call.Loopback` 测试，确认下单后的记录能按创建时间顺序查出来。
 2. **用 `Channel` 做一个异步通知重试队列**：结合[第 17 章](../17-channel/)，当 `notify_with_timeout` 超时返回 `false` 时，把 `(order_id, buyer)` 放进一条有界通道，由后台通知工人异步重试，避免丢通知也不撑爆内存。

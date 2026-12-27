@@ -40,10 +40,10 @@ blood run -- compare
 
 打开 [19-timeout/](.) 目录，看看这一章的完整布局：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson19`、入口 `lesson19.main` 和工具链版本 `0.0.24`（无外部依赖，离线可运行）。
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson19`、入口 `lesson19.main` 和工具链版本 `0.0.25`（无外部依赖，离线可运行）。
 - [starter/mirrors.blood](starter/mirrors.blood)：竞速与超时模块，**已经为你保留好了 `MirrorSpec`、`MirrorError` 和模拟镜像请求函数 `fetch_mirror`**，留出了 Step 1（`race_mirrors`、`race_ok_mirrors`）和 Step 2（`download_with_timeout`）的 `TODO`。
 - [starter/main.blood](starter/main.blood)：主程序入口，**已经保留好了 `main()` 模式分发器（带 `provide { std.sys.MemFs, std.tasks.PoolTasks }`）**，留出了 Step 3 的 `demo` 与 `compare`。
-- [starter/timeout_tests.blood](starter/timeout_tests.blood)：独立测试文件，包含 8 条分步单元测试（涵盖 `race`、`race_ok` 失败顺序、正常落盘、超时后多等两轮验证无孤儿写入、零预算立即超时、最终落盘失败时清理 `.part`）。
+- [starter/timeout_tests.blood](starter/timeout_tests.blood)：独立测试文件，包含 9 条分步单元测试（涵盖 `Tasks.Deterministic` 确定性 `race`、`PoolTasks` 下的 `race`、`race_ok` 失败顺序、正常落盘、超时后多等两轮验证无孤儿写入、零预算立即超时、最终落盘失败时清理 `.part`）。
 - [compare/](compare/)：[Mirrors.java](compare/Mirrors.java)、[mirrors.go](compare/mirrors.go)、[mirrors.rs](compare/mirrors.rs) 与四语言对照脚本 [compare/run.sh](compare/run.sh)。
 
 先进入 `starter/`，确认初始环境是通的：
@@ -54,12 +54,12 @@ blood check
 blood test --list
 ```
 
-你会看到 `ok: check`，以及列出的 8 条分步测试：
+你会看到 `ok: check`，以及列出的 9 条分步测试：
 
-- `@tag("step1")`：`race returns the faster healthy mirror`、`race returns a fast error before a slower success`、`race_ok waits for the healthy backup`、`race_ok returns the first arm error even when the backup fails earlier`
+- `@tag("step1")`：`race picks the faster backup with a deterministic scheduler`、`race returns the faster healthy mirror`、`race returns a fast error before a slower success`、`race_ok waits for the healthy backup`、`race_ok returns the first arm error even when the backup fails earlier`
 - `@tag("step2")`：`a completed download saves all chunks and removes the staging file`、`a timed out download stays clean after two more chunk delays`、`a zero budget times out even without a chunk delay`、`a failed final write removes the staged chunks and preserves the error`
 
-> **动手前先跑一次 `blood test --tag step1` 看到 4 条全红是正常的，补全代码全绿才算过关。**
+> **动手前先跑一次 `blood test --tag step1` 看到 5 条全红是正常的，补全代码全绿才算过关。**
 
 如果中途卡壳，随时可以对照 [solution/](solution/)。
 
@@ -75,7 +75,7 @@ blood test --list
 | 快的一路报错，慢的一路能成功 | **直接返回快的错误**，取消慢的那路 | **忽略快错误**，继续等慢的那路成功返回 |
 | 两路全部报错 | 返回先报错的那一路 | 返回**源码顺序第一路**的错误（即使第二路更早报错！） |
 
-特别留意最后一行：在 Blood 0.0.24 里，`race_ok` 遇到全部支路都失败时，为了保证错误确定性，返回的不是“谁先撞墙”，而是**源码里排在第一位的支路错误**（`timeout_tests.blood` 里专门有一条测试验证了这个细节）。
+特别留意最后一行：在 Blood 0.0.25 里，`race_ok` 遇到全部支路都失败时，为了保证错误确定性，返回的不是“谁先撞墙”，而是**源码里排在第一位的支路错误**（`timeout_tests.blood` 里专门有一条测试验证了这个细节）。
 
 ### 改哪里
 
@@ -105,19 +105,19 @@ priv fn race_ok_mirrors(primary: MirrorSpec, backup: MirrorSpec) -> str
 
 ### 怎么验证
 
-在 `19-timeout/starter` 目录下运行第 1 步的 4 条测试：
+在 `19-timeout/starter` 目录下运行第 1 步的 5 条测试：
 
 ```sh
 blood test --tag step1
 ```
 
-预期 4 条测试全部变绿。
+预期 5 条测试全部变绿——其中 `race picks the faster backup with a deterministic scheduler` 直接复刻了 Blood 官方 README 的经典用法：在 `provide { std.tasks.Tasks.Deterministic }` 下，主镜像睡 40 ms、备用镜像睡 10 ms，虚拟调度器无需真实等待即可零抖动地确定 `"from-backup"` 胜出。
 
 ---
 
 ## Step 2：在 `mirrors.blood` 实现 `download_with_timeout`——超时取消、清理 `.part` 与防止竞态残留
 
-现在来处理真正的工程难题：把一个分块下载任务放进 `with_timeout(std.time.millis(timeout_ms)) { ... }` 里。注意在 Blood 0.0.24 中，`with_timeout` 是**内建语言语法**（直接写 `with_timeout(...) { ... }`，不需要加 `std.tasks.` 前缀）。
+现在来处理真正的工程难题：把一个分块下载任务放进 `with_timeout(std.time.millis(timeout_ms)) { ... }` 里。注意在 Blood 0.0.25 中，`with_timeout` 是**内建语言语法**（直接写 `with_timeout(...) { ... }`，不需要加 `std.tasks.` 前缀）。
 
 超时发生时，我们要把三件事同时守死：
 
@@ -264,7 +264,7 @@ blood lint timeout_tests.blood
 blood build
 ```
 
-8 条测试、三个 `.blood` 文件 lint 与构建全绿后，回到 `19-timeout/` 对比 `starter/` 与 `solution/`：
+9 条测试、三个 `.blood` 文件 lint 与构建全绿后，回到 `19-timeout/` 对比 `starter/` 与 `solution/`：
 
 ```sh
 cd ..
@@ -294,7 +294,7 @@ diff -ru starter solution
 - **Rust · 标准库 `AtomicBool` + `unpark`（与生态里的 `tokio::select!`）**：
   [compare/mirrors.rs](compare/mirrors.rs) 在标准库下靠 `thread::scope` 兜底线程回收，用 `AtomicBool` + `park_timeout` / `unpark` 手工实现取消唤醒。在 Tokio 异步生态里则用 `tokio::select!` 或 `tokio::time::timeout` 丢弃（drop）未完成 `Future` 来取消，但异步代码里想在取消时做异步清理仍然得格外小心“取消安全（cancel safety）”。
 
-| 对比维度 | Java（`Future`） | Go（`context` + `select`） | Rust（`tokio::select!` / `scope`） | Blood 0.0.24（`race` / `with_timeout`） |
+| 对比维度 | Java（`Future`） | Go（`context` + `select`） | Rust（`tokio::select!` / `scope`） | Blood 0.0.25（`race` / `with_timeout`） |
 |---|---|---|---|---|
 | 取消后自动等清理完吗？ | 否，需另写 `awaitTermination` | 否，需另配 `WaitGroup` | `scope` 会等；`select!` drop 即停 | **默认取消并 join 全部子任务后才返回** |
 | 第一路失败等第二路 | 手写循环 + `ExecutionException` | 手读两次 channel 判断 | 手写或 `futures::select_ok` | 内建 `race_ok { a?, b? }` 一行搞定 |

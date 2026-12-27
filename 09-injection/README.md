@@ -30,7 +30,7 @@ blood run
 
 打开 [starter/](starter/) 目录，里面已经放好了三个文件：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson09`、入口 `lesson09.main` 和工具链版本 `0.0.24`。
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson09`、入口 `lesson09.main` 和工具链版本 `0.0.25`。
 - [starter/main.blood](starter/main.blood)：源码骨架，**已经提前保留好了两个服务契约 `Catalog`、`Shipping` 以及两个依赖别名 `CheckoutNeeds`、`Store`**，下面留出了 `TODO(Step 1)`、`TODO(Step 2)` 和 `TODO(Step 3)` 待你补全。
 - [starter/checkout_tests.blood](starter/checkout_tests.blood)：独立测试文件，里面不仅有按步骤打好 `@tag` 的 7 条单元测试，还提前放好了测试专用价格目录 `Catalog.Fixture`（单价 5000 分）以及加急运费装饰层 `Shipping.Express`。
 
@@ -99,7 +99,7 @@ pub layer Shipping.Free: Shipping {
 ### 为什么这样写
 
 1. **用 `layer` 兑现 `service` 契约**：冒号左边是这一层的名字，右边是它要实现的服务。`Shipping.Standard` 和 `Shipping.Free` 遵守同一份 `Shipping` 契约——前者看小计是否满 `10000` 分，后者不管买多少一律包邮。像 `Shipping.Standard` 这种带点号的名字，遵循的是 `服务名.实现名` 的命名习惯。
-2. **为什么必须写 `pub layer`**：凡是要跨文件给 `checkout_tests.blood` 测试用的实现层，必须声明成 `pub`。在 Blood 0.0.24 里，如果把 `Shipping.Standard` 改成 `priv layer`，测试文件直接 `provide` 它时编译器会报 `privacy_violation`。
+2. **为什么必须写 `pub layer`**：凡是要跨文件给 `checkout_tests.blood` 测试用的实现层，必须声明成 `pub`。在 Blood 0.0.25 里，如果把 `Shipping.Standard` 改成 `priv layer`，测试文件直接 `provide` 它时编译器会报 `privacy_violation`。
 3. **测试文件里的 `Catalog.Fixture` 与装饰层 `Shipping.Express`**：顺手打开 [starter/checkout_tests.blood](starter/checkout_tests.blood) 看一看，里面已经写好了一个 `priv layer Catalog.Fixture: Catalog { fn price() -> u64 { 5000 } }`（买两本正好凑够 `10000` 分包邮线，不用去改线上商店 `4000` 分的定价），还有下面这个有意思的“套娃”装饰层：
    ```rust
    priv layer Shipping.Express: Shipping needs { Shipping } {

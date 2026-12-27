@@ -1,6 +1,6 @@
 # Learn Blood
 
-通过 20 个循序渐进的实战项目系统掌握 Blood：从命令行与数据基础起步，逐步构建 HTTP 服务、SQLite 存储与并发下载，深入依赖注入、错误处理、所有权、闭包、迭代器与原生线程，再攻克任务池、I/O 并发、有界背压通道、共享互斥与超时取消，最终亲手拼装出一座完整的本地图书订购服务。
+通过 21 个循序渐进的实战项目系统掌握 Blood：从命令行与数据基础起步，逐步构建 HTTP 服务、SQLite 存储与并发下载，深入依赖注入、错误处理、所有权、闭包、迭代器与原生线程，再攻克任务池、I/O 并发、有界背压通道、共享互斥与超时取消，亲手拼装出一座本地图书订购服务，最后再用属性测试与有限状态模型检查给代码上双保险。
 
 每一章都包含一份实战手册（`README.md`）和两个独立 Blood 包：**`starter/`**（带 `TODO(Step N)` 与分步测试的练习起点）和 **`solution/`**（完整参考答案）。第 11、14、15、17、18 章另附编译器报错实验 `./lab.sh`，第 11–19 章附跨语言对照 `./compare/run.sh`（Java / Rust，第 13 章另含 JS，第 16–19 章另含 Go）。
 
@@ -10,7 +10,7 @@
 
 ## 快速上手
 
-开始前请安装 [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) 和 Clang 16+。若终端提示找不到 `blood`，请将安装目录（常见为 `~/.blood/bin` 或 `~/.local/blood`）加入 `PATH`。
+开始前请安装 [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) 和 Clang 16+。若终端提示找不到 `blood`，请将安装目录（常见为 `~/.blood/bin` 或 `~/.local/blood`）加入 `PATH`。
 
 1. **克隆仓库，先体验第 1 章成品（`solution/`）**
 
@@ -69,7 +69,7 @@
 |---|---|---|---|
 | 05 | [用 HTTP 读取一本书](05-client/README.md) | [starter](05-client/starter/) · [solution](05-client/solution/) | 发送 GET 请求、校验状态码，用 `Client.Stub` 模拟 200/404 |
 | 06 | [提供图书 API](06-api/README.md) | [starter](06-api/starter/) · [solution](06-api/solution/) | `@derive(http.Api)` 路由契约、`layer` 实现与 Loopback 回环测试 |
-| 07 | [用 SQLite 保存书名](07-sqlite/README.md) | [starter](07-sqlite/starter/) · [solution](07-sqlite/solution/) | `bsqlite` 参数绑定防注入、`defer` 自动关闭连接 |
+| 07 | [用 SQLite 保存书名](07-sqlite/README.md) | [starter](07-sqlite/starter/) · [solution](07-sqlite/solution/) | `sql`、`@derive(sql.Row)` 自动行映射与 `sql.sqlite.Memory` 内存库 |
 | 08 | [并发下载两本书](08-download/README.md) | [starter](08-download/starter/) · [solution](08-download/solution/) | `PoolTasks` + `Client.Reactor` 并发请求，部分失败不丢弃成功项 |
 
 ### 第三阶段 · Blood 核心机制（09–14）
@@ -95,15 +95,16 @@
 | 16 | [等待网络时谁占着线程](16-io-concurrency/README.md) | [starter](16-io-concurrency/starter/) · [solution](16-io-concurrency/solution/) | `http.Client.Reactor` 与 `Tasks` 并发拉取慢速本地服务，比较不同并行宽度下的耗时 |
 | 17 | [Channel 与背压](17-channel/README.md) | [starter](17-channel/starter/) · [solution](17-channel/solution/) | 有界 `Channel`、`Sink` 引用计数自动收口、背压限流与 `errdefer` 防死锁 |
 | 18 | [共享状态与互斥](18-mutex/README.md) | [starter](18-mutex/starter/) · [solution](18-mutex/solution/) | `Shared<Mutex<T>>` 临界区保护、失败自动解锁与零锁 Channel 独占账本 Actor |
-| 19 | [超时、取消与竞争](19-timeout/README.md) | [starter](19-timeout/starter/) · [solution](19-timeout/solution/) | `race`、`race_ok`、`with_timeout` 与 `scope_token`/`errdefer` 零残留清理 |
+| 19 | [超时、取消与竞争](19-timeout/README.md) | [starter](19-timeout/starter/) · [solution](19-timeout/solution/) | `Tasks.Deterministic` 确定性 `race`、`race_ok`、`with_timeout` 与零残留清理 |
 
-### 第五阶段 · 终极综合实战（20）
+### 第五阶段 · 终极综合实战与验证（20–21）
 
-> 复用 `http` 与 `bsqlite` 锁文件，串联前 19 章核心能力。
+> 第 20 章复用 `http` 与 `bsqlite` 锁文件，串联前 19 章核心能力；第 21 章通过 `test_deps` 引入 `verify`，补齐 Blood 最具特色的属性测试与模型检查。
 
 | 章 | 实战手册 | 代码 | 你会学到 |
 |---|---|---|---|
 | 20 | [本地图书订购服务](20-bookstore/README.md) | [starter](20-bookstore/starter/) · [solution](20-bookstore/solution/) | 中文目录导入、SQLite 事务回滚、DI 运费/通知、并发抢购不超卖与 REST API |
+| 21 | [属性测试与模型检查](21-verify/README.md) | [starter](21-verify/starter/) · [solution](21-verify/solution/) | `std.Tape` 随机属性测试、自动收缩与 `--replay`、`pkg/verify` 状态机穷举证明 |
 
 ---
 
@@ -138,7 +139,7 @@ blood run
 | 查看本章测试标签 | `NN-*/starter/` | `blood test --list` |
 | 按步骤验证练习 | `NN-*/starter/` | `blood test --tag <标签>`（如 `step1`、`step2`，以 `--list` 输出为准） |
 | 全章门禁验收 | `NN-*/starter/` 或 `solution/` | `blood test && blood check && blood lint *.blood && blood build`（与 [`verify.sh`](verify.sh) 保持一致时可跳过 `package.blood`） |
-| 一键校验全仓 20 章 | 仓库根目录 | [`./verify.sh`](verify.sh)（加 `VERIFY_COMPARE=1` 会连带跑跨语言对照，需下述工具链） |
+| 一键校验全仓 21 章 | 仓库根目录 | [`./verify.sh`](verify.sh)（加 `VERIFY_COMPARE=1` 会连带跑跨语言对照，需下述工具链） |
 | 观察所有权 / 线性类型报错 | `11`、`14`、`15`、`17`、`18` 章目录 | `./lab.sh` |
 | 与其他语言对照运行 | `11`–`19` 章目录 | `./compare/run.sh`（或加 `starter`；需 JDK 17+、Rust 2021，第 13 章另需 Node.js，第 16 章需 JDK 21+，第 16–19 章另需 Go） |
 | 查阅内置离线指南 | 任意目录 | `blood guide list` |
@@ -148,4 +149,4 @@ blood run
 
 ## 下一步
 
-通关全部 20 章后，可以前往 **[进阶路线与跨章加练 →](ROADMAP.md)** 查看全套课程回顾、3 道跨章综合加练题，以及进一步探索 Blood UI、FFI 与性能分析的离线指南入口。
+通关全部 21 章后，可以前往 **[进阶路线与跨章加练 →](ROADMAP.md)** 查看全套课程回顾、3 道跨章综合加练题，以及进一步探索 Blood UI、CLI 派生、FFI 与性能分析的离线指南入口。

@@ -345,3 +345,5 @@ fn complete(tasks: &mut Vec<Task>, number: usize) -> bool {
    - 在 `tasks.blood` 增加 `pub fn render_pending(tasks: Vec<Task>) -> str`，只打印 `done == false` 的任务，但**保留原始编号**（例如第 1 项已完成、第 2 项未完成，只输出 `2. [ ] 写一个测试\n`；如果全部完成或为空，输出 `"没有未完成的任务\n"`）。
    - 在 `main.blood` 支持 `blood run -- pending`（注意它和 `list` 一样只读不写 `tasks.json`！）。
    - **自测**：在 `tasks_tests.blood` 里专门补一条 `test "pending keeps original numbers"`，然后运行 `blood test` 验收。
+3. **进阶延伸：改用 `@derive(cli.Command)` 生成命令行解析**：
+   - 本章为了先看清 `std.sys.Env.arg(0)` 与退出码，手写了简单的 `if / else if` 分发。遇到子命令和参数变多时，Blood 标准库内置了 `@derive(cli.Command)`（可派生在 `enum` 子命令或 `struct` 参数上，自动生成解析、`--help` 与补全），可以运行 `blood show --docs cli.Command` 和 `cli.Value` 查阅完整用法。

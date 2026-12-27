@@ -36,7 +36,7 @@ blood run
 
 打开 [starter/](starter/) 目录，里面已经放好了两个文件：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson01`、入口 `lesson01.main` 和工具链版本 `0.0.24`。
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson01`、入口 `lesson01.main` 和工具链版本 `0.0.25`。
 - [starter/main.blood](starter/main.blood)：源码骨架，已经搭好了函数签名、`TODO(Step N)` 注释和 4 条分步引导测试。
 
 先进入 `starter/`，确认初始环境是通的：

@@ -56,7 +56,7 @@ blood run -- " 3000 "
 
 打开 [starter/](starter/) 目录，里面有三个文件：
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson10`、入口 `lesson10.main` 和工具链版本 `0.0.24`。
+- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson10`、入口 `lesson10.main` 和工具链版本 `0.0.25`。
 - [starter/main.blood](starter/main.blood)：源码骨架，**已经提前为你保留好了错误枚举 `@derive(Copy, Eq) priv enum PortError { Invalid, OutOfRange }`**，以及留着 `TODO(Step 1)` ~ `TODO(Step 4)` 标记的五个函数位置。
 - [starter/port_tests.blood](starter/port_tests.blood)：独立测试文件，包含 10 条按步骤打好 `@tag` 的测试（覆盖缺失与空串、边界端口、惰性兜底、`Option`/`Result` 互转等）。
 
@@ -229,7 +229,7 @@ priv fn endpoint(move raw: Option<str>) -> Result<str, PortError> {
        .Err(error) => .Err(error),
    }
    ```
-4. **一个编译器会拦住的误用**：在 Blood 0.0.24 中，`parse_port("abc") ?? 8080` 可以编译，但如果你手滑对 `Result` 变量写 `result ?? 8080`，编译器会报 `type_mismatch` 把你拦下——对 `Result` 兜底要用 `result.unwrap_or(8080)`。此外，两者还能随时互转：`option.ok_or(error)` 把 `.None` 补上原因变成 `.Err(error)`；反过来 `result.ok()` 会把 `.Err` 扔掉原因变成 `.None`。
+4. **一个编译器会拦住的误用**：在 Blood 0.0.25 中，`parse_port("abc") ?? 8080` 可以编译，但如果你手滑对 `Result` 变量写 `result ?? 8080`，编译器会报 `type_mismatch` 把你拦下——对 `Result` 兜底要用 `result.unwrap_or(8080)`。此外，两者还能随时互转：`option.ok_or(error)` 把 `.None` 补上原因变成 `.Err(error)`；反过来 `result.ok()` 会把 `.Err` 扔掉原因变成 `.None`。
 
 ### 怎么验证
 
