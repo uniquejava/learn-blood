@@ -1,95 +1,18 @@
 # 17 · Channel 与背压
 
-[目录](../README.md#章节目录) · [上一章](../16-io-concurrency/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../18-mutex/)
+[目录](../README.md#章节目录) · [上一章](../16-io-concurrency/) · [动手练习](#动手练习) · [下一章](../18-mutex/)
 
-在[第 16 章](../16-io-concurrency/)里，我们学会了并发拉取一批页面。可放进真实业务里很快会撞上第二个瓶颈：**上游拉得太快，下游写盘太慢**。如果把每次拉回来的页面无节制地堆进内存队列，迟早会把内存撑爆；而如果把整条流程改成一页一页串行写，又浪费了并发。
+第 08 章的下载器等所有请求结束后才开始写文件。现在要保存 12 页图书资料，我们希望第一页下载完就能写盘，写盘期间还能继续下载。
 
-这一章我们用 `std.sync.Channel<T>` 把下载流程拆成经典的三段式流水线——**生产者 → 下载工人 → 慢速写盘**，并用**有界通道（bounded channel）**把“慢消费者自动拖住快生产者”的**背压（Backpressure）**亲手跑出来、量出来；顺便解决一个生产环境极易踩中的坑：**写盘半路报错时，怎么避免把堵在 `send` 上的上游任务活活锁死**。
+为此，两个任务负责下载，另一个任务专门写文件。下载任务每拿到一页，就把它交给写入任务，随即去取下一页。
 
-## 先看成品效果
+如果磁盘一时跟不上，已经下载的页面得在内存里等着。限制同时下载的任务数能解决这个问题吗？
 
-默认 `demo` 模式先演示一个容量为 2 的有界通道连续非阻塞写入 5 条消息时的溢出退回，再跑一遍 12 本书、2 个下载工人、通道容量 `cap = 2`、写盘每本延迟 10 ms 的三段流水线：
+即使只有一个下载任务，只要它不断把页面追加到列表里，12 页也可能全都堆在那里。要限制积压，还得约定一件事。等待写入的队列满了，下载任务就停下来，直到队列腾出位置。下游处理不过来时，上游也会跟着减速。这种机制叫**背压**。
 
-```text
-probe accepted=2 overflow=3
-written=12 cap=2 max_in_flight=5 bounded=true
-```
+## 第三个编号放不进去时
 
-把通道容量从 `2` 调到 `12`，用 `backpressure` 模式观察在途页面的峰值。
-
-```sh
-cd 17-channel/solution
-blood run
-blood run -- compare
-blood run --release -- backpressure
-```
-
-以下是 Blood 0.0.25 的 Release 构建实测结果。
-
-```text
-cap=2 written=12 max_in_flight=5
-cap=12 written=12 max_in_flight=12
-```
-
-为什么 `cap = 2` 时 `max_in_flight` 最多为 **5**？可以顺着流水线数一数。
-
-```text
-生产者 ──[ jobs (cap=2) ]──► 2 个下载工人 ──[ ready (cap=2) ]──► 1 个慢速写盘
-                               (最多 2 份卡在 send)    (缓冲最多 2 份)     (正在写 1 份)
-```
-
-同一瞬间，全系统在途的页面上限严格等于 **缓冲容量 `2` + 堵在发送处的工人数 `2` + 正在写盘的 `1` = `5`**。只要下游写盘慢下来，`ready` 一满，下载工人就在 `tx.send(...)` 处自然停住，进而 `jobs` 也满、生产者也跟着放慢脚步——这就是背压。
-
-体验完成品记得回到 `17-channel/`，我们从 `starter/` 起步，分 3 步把探测器和三段背压流水线亲手搭出来。
-
----
-
-## 准备工作：认识目录结构并确认起点
-
-打开 [17-channel/](.) 目录，看看这一章的完整布局：
-
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson17`、入口 `lesson17.main` 和工具链版本 `0.0.25`（无外部依赖，离线可运行）。
-- [starter/pipeline.blood](starter/pipeline.blood)：流水线核心模块，**已经为你保留好了 `Page` 和 `@derive(Copy) priv struct PipelineStats { written: u64, max_in_flight: u64 }`**，留出了 Step 1（`bounded_probe`）和 Step 2（`run_pipeline`）的 `TODO`。
-- [starter/main.blood](starter/main.blood)：主程序入口，**已经保留好了 `backpressure` 对比函数和 `main()` 模式分发器（带 `provide { std.sys.MemFs, std.tasks.PoolTasks }`）**，留出了 Step 3 的 `demo` 与 `compare`。
-- [starter/channel_tests.blood](starter/channel_tests.blood)：独立测试文件，包含 6 条分步单元测试（涵盖非阻塞满队退回、FIFO 顺序、完整写盘、空输入、背压上限和写盘报错不死锁）。
-- [lab.sh](lab.sh) 与 [labs/](labs/)：演示忘记释放线性 `Channel` 与线性 `Sink` 的两个编译错误实验。
-- [compare/](compare/)：[Pipeline.java](compare/Pipeline.java)、[pipeline.go](compare/pipeline.go)、[pipeline.rs](compare/pipeline.rs) 与四语言对照脚本 [compare/run.sh](compare/run.sh)。
-
-先进入 `starter/`，确认初始环境是通的：
-
-```sh
-cd 17-channel/starter
-blood check
-blood test --list
-```
-
-你会看到 `ok: check`，以及列出的 6 条分步测试：
-
-- `@tag("step1")`：`a full channel returns each rejected ID`、`closing a partially filled channel preserves FIFO order`
-- `@tag("step2")`：`the writer saves every book with its own body`、`an empty pipeline creates no files`、`a slow writer bounds queued, sending and writing pages`、`a write error reaches the caller even with bounded queues`
-
-> **动手前先跑一次 `blood test --tag step1` 看到红灯是正常的，写完代码变绿才算过关。**
-
-如果中途卡壳，随时可以对照 [solution/](solution/)。
-
----
-
-## Step 1：在 `pipeline.blood` 实现 `bounded_probe`——非阻塞发送、满队退回与清空消费
-
-先在单线程里把 `std.sync.Channel<T>` 的基本生命周期摸透：
-
-1. `Channel.new<u64>(cap)` 建一条容量为 `cap` 的有界通道（传 `0` 才是无界通道）。
-2. `ch.try_send(id)` 不会阻塞：如果通道已满，它会返回 `.Err(.Full { item })`——注意被拒的 `item` 会原封不动退回给你，就像第 14 章的 `err.arg` 一样不会丢数据！
-3. `Channel.close(ch)` 关闭通道但保留句柄，之后 `ch.recv()` 会按先进先出（FIFO）把缓冲区里剩下的元素全部吐完，最后才抛出 `ChannelClosed`。
-4. 通道是 `linear struct`，离开作用域前必须用 `Channel.release(move ch)` 显式释放。
-
-### 改哪里
-
-打开 [starter/pipeline.blood](starter/pipeline.blood)，找到带 `// TODO(Step 1)` 注释的 `bounded_probe` 函数。
-
-### 写什么
-
-补全 `bounded_probe`：
+Blood 的 `Channel<T>` 是一个可以在任务之间传递 `T` 的先进先出队列。先不启动下载任务。创建一个只能放两个编号的通道，依次尝试放进 1 到 5。
 
 ```rust
 priv fn bounded_probe(cap: u64, count: u64) -> (Vec<u64>, Vec<u64>) {
@@ -114,45 +37,33 @@ priv fn bounded_probe(cap: u64, count: u64) -> (Vec<u64>, Vec<u64>) {
 }
 ```
 
-### 为什么这样写
+`try_send` 不等空位。前两次返回 `.Ok(())`，表示发送成功，没有额外的返回值。从第三次开始，`.Full { item }` 把没能送进去的编号还给调用方。这里把这些编号保存在 `overflow` 里。此时只有当前函数持有通道，还没有人关闭它，所以收到 `.Closed` 就说明假设不成立。
 
-1. **区分 `close` 和 `release`**：`Channel.close(ch)` 只是把入口封上、通知接收端“不会再有新消息了”，缓冲区里已经躺着的数据仍然可以被 `recv()` 读出来；等读干净之后，再用 `Channel.release(move ch)` 交还线性句柄。
-2. **返回元组 `(move accepted, move overflow)`**：两个局部向量都要显式 `move` 出去（呼应[第 11 章](../11-ownership/)的所有权规则）。
+`Channel.close(ch)` 之后不再接受新的编号，已有的 1 和 2 还在。两次 `recv()` 依次取出它们，第三次才得到 `ChannelClosed`。这时再用 `Channel.release(move ch)` 交还通道句柄。关闭通道和释放句柄有不同的时机，才能在关闭后继续读完队列。
 
-### 怎么验证
+`bounded_probe(2, 5)` 最终返回 `([1, 2], [3, 4, 5])`。这里用 `move` 把两个向量交给返回的元组。若把 `try_send` 换成会等空位的 `send`，第三次发送就再也等不到接收者了，唯一能接收的循环还在它后面。
 
-在 `17-channel/starter` 目录下运行第 1 步的 2 条测试：
+## 下载和写入要同时运行
 
-```sh
-blood test --tag step1
+把发送和接收拆到不同的任务里，就可以安心地在队列满时等待。我们用两条通道连接三个步骤。
+
+```text
+                          ┌─ 下载任务 A ─┐
+生成编号 ── jobs<u64> ────┤              ├── ready<Page> ── 写文件
+                          └─ 下载任务 B ─┘
 ```
 
-预期 2 条测试全部通过：`bounded_probe(2, 5)` 返回 `([1, 2], [3, 4, 5])`，`bounded_probe(4, 2)` 按 FIFO 返回 `([1, 2], [])`。
-
----
-
-## Step 2：在 `pipeline.blood` 实现 `run_pipeline`——三段流水线、`Sink` 自动收口与异常防死锁
-
-这一步是整章的重头戏：把**生产者**、**多个下载工人**和**慢速写盘**用两条有界通道 `jobs` 与 `ready` 串起来，同时用 `std.sync.Atomic<u64>` 记录全过程同时在途页面的峰值 `max_in_flight`。
-
-### 改哪里
-
-打开 [starter/pipeline.blood](starter/pipeline.blood)，找到带 `// TODO(Step 2)` 注释的 `run_pipeline` 函数（可以在它上方补充 `record_peak`、`download` 和 `write_pages` 三个辅助函数，让结构更清爽）。
-
-### 写什么
-
-先写出峰值更新、下载工人和慢速写盘三个辅助函数，再在 `run_pipeline` 里把它们组装起来：
+`jobs` 里只有编号，`ready` 里才有正文。为了单独观察写入速度的影响，这次直接构造 `"book #1"` 这样的文本模拟下载，用内存文件系统模拟磁盘，并在写入前加一段可控的延迟。
 
 ```rust
-priv fn record_peak(peak: std.sync.Atomic<u64>, current: u64) {
-    let seen = peak.load(.Relaxed)
-    while current > seen {
-        let (actual, updated) = peak.compare_exchange(seen, current, .Relaxed, .Relaxed)
-        if updated { break }
-        seen = actual
-    }
-}
+priv struct Page { id: u64, body: str }
+```
 
+两个下载任务从同一条 `jobs` 通道取编号。谁先拿到下一项，谁负责这一页。每个任务各持有一个通往 `ready` 的发送端，类型是 `Sink<Page>`，在代码里叫 `tx`。页面把编号和正文放在一起，哪怕第 2 页先到也不会写错文件名。
+
+只看 `ready` 的长度会漏掉已经生成、还没送进通道的页面。为了知道积压了多少页，程序每生成一页就把计数加一，写完才减一。`in_flight` 记录当前页数，`peak` 保留见过的最大值。
+
+```rust
 priv fn download(jobs: std.sync.Channel<u64>, move tx: std.sync.Sink<Page>,
     in_flight: std.sync.Atomic<u64>, peak: std.sync.Atomic<u64>) {
     loop {
@@ -166,7 +77,19 @@ priv fn download(jobs: std.sync.Channel<u64>, move tx: std.sync.Sink<Page>,
     }
     std.sync.Sink.release(move tx)
 }
+```
 
+`move tx` 让下载任务接管发送端，发完最后一页就负责释放它。`tx.send(move page)` 把页面交给通道。通道已满时，发送会等到有空位，当前任务也就不能去领下一个编号。
+
+两个下载任务可能同时加一，写入任务还会减一，所以这里用原子计数器 `Atomic<u64>`。`fetch_add` 在一次原子操作中加一并返回旧值，传给 `record_peak` 时要把新生成的这一页算进去。这里的 `.Relaxed` 表示只要求这次计数更新是原子的，任务之间交接正文另有通道负责。
+
+## 队列只能放两页，为什么会积压五页？
+
+写入任务取走一页时，队列已经腾出一个空位，可那一页还在内存里。直到写入成功，程序才把计数减一。
+
+如果写入失败，已经在等空位的下载任务就永远等不到下一次接收了。`errdefer` 预先登记一项清理操作，只有函数因错误退出时才关闭 `ready`，让这些发送者也能结束等待。
+
+```rust
 priv fn write_pages(ready: std.sync.Channel<Page>, in_flight: std.sync.Atomic<u64>, delay_ms: u64) -> u64
     needs { std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
     // Wake blocked senders if the writer exits early.
@@ -186,221 +109,155 @@ priv fn write_pages(ready: std.sync.Channel<Page>, in_flight: std.sync.Atomic<u6
     }
     written
 }
+```
 
-priv fn run_pipeline(total: u64, workers: u64, cap: u64, writer_delay_ms: u64) -> PipelineStats
-    needs { std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
-    if total == 0 { return PipelineStats { written: 0, max_in_flight: 0 } }
-    assert workers > 0 && cap > 0
-    let jobs = std.sync.Channel.new<u64>(cap)
-    let ready = std.sync.Channel.new<Page>(cap)
-    let in_flight = std.sync.Atomic.new<u64>(0)
-    let max_in_flight = std.sync.Atomic.new<u64>(0)
-    let result = scope {
-        let producer = fork {
-            let jobs_tx = jobs.sink()
-            for id in 1..=total {
-                if jobs_tx.send(id).is_err() { break }
-            }
-            std.sync.Sink.release(move jobs_tx)
-        }
-        let writer = fork { write_pages(ready, in_flight, writer_delay_ms)? }
-        // Keep one sink alive until every worker has taken and released its share.
-        let ready_tx = ready.sink()
-        scope {
-            let handles: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
-            for _ in 0..workers {
-                let worker = fork {
-                    let tx = std.sync.Sink.share(ready_tx)
-                    download(jobs, move tx, in_flight, max_in_flight)
-                }
-                handles.push(move worker)
-            }
-            for handle in move handles { std.tasks.Task.join_ok(move handle) }
-        }
-        std.sync.Sink.release(move ready_tx)
-        std.tasks.Task.join_ok(move producer)
-        std.tasks.Task.join(move writer)
+`sleep` 用来模拟一次慢写入。若等待被取消，`catch` 将它转成带文件路径的 I/O 错误，和 `write_text` 失败一样触发清理。
+
+假设写入任务刚取走第一页，还在等那段延迟结束。此时就可能出现下面的情形。
+
+| 页面 | 这时在哪里 |
+|---|---|
+| 1 | 写入任务已经取走，尚未写完 |
+| 2、3 | 在容量为 2 的 `ready` 里等候 |
+| 4、5 | 两个下载任务各生成了一页，都在等空位 |
+
+到这里已经有 5 页。生成第 6 页之前，至少一个下载任务必须先完成发送。这又要求写入任务取走下一页，而它在那之前会先写完手里的页面。
+
+所以这个程序生成后还没写完的页数最多是 `min(总页数, ready 容量 + 下载任务数 + 1)`。这个上限只适用于有界通道、每个任务一次持有一页的写法。`jobs` 里的编号没有正文，不计入页数。若每页大小不同，还得另算字节数。
+
+记录峰值也有一次并发更新的问题。两个任务都看见旧峰值为 3，一个准备写 4，另一个准备写 5。如果直接赋值，最后写入的 4 可能覆盖 5。
+
+```rust
+priv fn record_peak(peak: std.sync.Atomic<u64>, current: u64) {
+    let seen = peak.load(.Relaxed)
+    while current > seen {
+        let (actual, updated) = peak.compare_exchange(seen, current, .Relaxed, .Relaxed)
+        if updated { break }
+        seen = actual
     }
-    std.sync.Channel.release(move jobs)
-    std.sync.Channel.release(move ready)
-    let written = result?
-    PipelineStats { written, max_in_flight: max_in_flight.load(.Relaxed) }
 }
 ```
 
-### 为什么这样写
+`compare_exchange` 只在峰值仍等于 `seen` 时写入 `current`。失败就拿实际值重新比较。这里的 `.Relaxed` 用于独立的统计计数。把页面安全地交给写入任务是通道的职责，不依靠计数器来通知对方正文已经就绪。
 
-这段代码藏着并发流水线最核心的四条工程铁律，每一条都值得细品：
+## 谁来告诉写入任务，最后一页已经到了？
 
-1. **用 `Sink` 引用计数自动收口，不用手塞“毒丸”消息**：
-   从通道调用 `ready.sink()` 会拿到一个线性发送端 `Sink<Page>`。注意在 Blood 0.0.25 里不能把外层的线性变量直接 `move` 进 `fork`，所以我们在 `fork` 里面调用 `let tx = std.sync.Sink.share(ready_tx)` 领一份独立引用，外层用一个嵌套 `scope` 等所有工人跑完并各自 `Sink.release(move tx)` 之后，再释放外层的 `ready_tx`。当**最后一个 `Sink` 被释放时，`ready` 会自动关闭并唤醒写盘任务**！
-2. **用 `errdefer` 防止下游报错把上游卡死**：
-   想象一下：如果写盘在写第 1 本书 `book-1.txt` 时突然失败（比如路径恰好被同名目录占用了），写盘任务直接退出；如果此时不把 `ready` 关掉，上游下载工人就会永远阻塞在满队的 `tx.send(move page)` 上，生产者又卡在满队的 `jobs_tx.send(id)` 上，整个 `scope` 死锁挂住！
-   `write_pages` 开头的一行 `errdefer std.sync.Channel.close(ready)` 完美拆雷：只要写盘因错误退出，立刻关闭 `ready` → 工人 `tx.send` 收到 `.Err` 后反手关闭 `jobs` 并退出 → 生产者 `jobs_tx.send` 收到 `.Err` 跟着退出 → 整条流水线毫发无损地收尾，把 `.IsDir` 错误干干净净传给调用方！
-3. **Blood 的 `Channel` 原生就是 MPMC**：
-   多个下载工人可以直接并发调用同一个 `jobs.recv()` 抢任务，不需要像 Rust 的 `std::sync::mpsc` 那样再套一层 `Mutex`。
-4. **用 CAS 循环记录并发峰值**：
-   `record_peak` 通过 `Atomic.compare_exchange` 无锁更新历史最大值 `max_in_flight`，这样无论几个工人同时递增 `in_flight`，都不会丢掉真正的峰值。
+两个下载任务不能各自在结束时关闭 `ready`。先结束的那个可能刚好把另一个还没发出的页面挡在门外。
 
-### 怎么验证
+Java 的 `ArrayBlockingQueue` 没有关闭操作。配套的 Java 程序让每个下载任务都发送一个带特殊编号的结束标记，写入任务收齐两个标记才退出。Blood 可以利用发送端本身的生命周期。**最后一个发送端释放时，通道自动关闭。**
 
-运行第 2 步的 4 条测试：
+下面是 `run_pipeline` 中负责启动和等待任务的代码。把开头的例子代进去，`total` 是 12 页，`workers` 是 2 个下载任务，两条通道的容量 `cap` 都是 2。注意 `ready.sink()` 先给主任务一个发送端。子任务还没全部启动时，这一份就能让通道保持开放。
+
+```rust
+let jobs = std.sync.Channel.new<u64>(cap)
+let ready = std.sync.Channel.new<Page>(cap)
+let in_flight = std.sync.Atomic.new<u64>(0)
+let max_in_flight = std.sync.Atomic.new<u64>(0)
+let result = scope {
+    let producer = fork {
+        let jobs_tx = jobs.sink()
+        for id in 1..=total {
+            if jobs_tx.send(id).is_err() { break }
+        }
+        std.sync.Sink.release(move jobs_tx)
+    }
+    let writer = fork { write_pages(ready, in_flight, writer_delay_ms)? }
+    // Keep one sink alive until every worker has taken and released its share.
+    let ready_tx = ready.sink()
+    scope {
+        let handles: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _ in 0..workers {
+            let worker = fork {
+                let tx = std.sync.Sink.share(ready_tx)
+                download(jobs, move tx, in_flight, max_in_flight)
+            }
+            handles.push(move worker)
+        }
+        for handle in move handles { std.tasks.Task.join_ok(move handle) }
+    }
+    std.sync.Sink.release(move ready_tx)
+    std.tasks.Task.join_ok(move producer)
+    std.tasks.Task.join(move writer)
+}
+std.sync.Channel.release(move jobs)
+std.sync.Channel.release(move ready)
+let written = result?
+```
+
+先看只有一个生产者的 `jobs`。生产者把所有编号送出，再释放 `jobs_tx`。下载任务取完队列里剩下的编号，就会从 `recv` 得知不会再有新工作。
+
+`ready` 有多个发送者。外层先保留一个 `ready_tx`，每个子任务启动后用 `Sink.share` 取得自己的一份。即使第一个任务很快结束，最后一个任务还没来得及启动，外层这份也能保持通道开放。内层 `scope` 等所有下载任务结束后才释放它。写入任务随后读完队列，返回实际写入数。
+
+写入任务可能失败，所以 `Task.join(move writer)` 返回 `Result`。函数先把两个通道句柄都释放掉，再用 `result?` 传播失败。成功时，用 `written` 和 `max_in_flight.load(.Relaxed)` 构造统计结果。
+
+### 如果第一个文件就写不了
+
+没有人再读 `ready`，下载任务会堵在 `send` 上。主任务又在等着下载任务结束，写入错误便一直传不回来。这就是 `write_pages` 开头那句 `errdefer` 要解决的问题。
+
+```rust
+errdefer std.sync.Channel.close(ready)
+```
+
+`errdefer` 在函数因错误退出时执行清理。写入失败会关闭 `ready`，等候发送的下载任务因此收到错误，转而关闭 `jobs`。生产者也能从等待中返回。所有任务都结束后，调用方才能拿到最初的 I/O 错误。
+
+## 动手练习
+
+从仓库根目录进入[练习包](starter/)。先补 [pipeline.blood](starter/pipeline.blood)，再补 [main.blood](starter/main.blood)。
 
 ```sh
+cd 17-channel/starter
+blood check
+blood test --list
+blood test --tag step1
+```
+
+起点有 6 条测试。第一组 2 条都会失败。完成 `TODO(Step 1)` 时，除了容量 2、发送 5 次，还要考虑容量 4、只发送 2 次。通道没满就关闭，两个编号也应能按顺序取出。
+
+在 `TODO(Step 2)` 实现 `run_pipeline`。可以自行拆出记录峰值、下载和写入函数。总页数为 0 时，直接返回两项都为 0 的统计结果。其余情况要求 `workers > 0` 且 `cap > 0`。
+
+```sh
+blood test --tag step1
 blood test --tag step2
 ```
 
-预期 4 条测试全部通过：
+第二组 4 条[测试](starter/channel_tests.blood)分别检查文件内容、空输入、慢写入和写入失败。最后一条会预先创建名为 `book-1.txt` 的目录，预期返回 `.IsDir`。
 
-- `"the writer saves every book with its own body"`（在 `MemFs` 里核对 `book-1.txt` 到 `book-12.txt` 内容无误）
-- `"an empty pipeline creates no files"`（`total = 0` 不建任何文件）
-- `"a slow writer bounds queued, sending and writing pages"`（`cap = 2`、写盘延迟 10 ms 时，`max_in_flight <= 5`）
-- `"a write error reaches the caller even with bounded queues"`（故意先建目录 `book-1.txt`，确认流水线绝不死锁且准确返回 `.IsDir` 错误）
-
----
-
-## Step 3：在 `main.blood` 实现 `demo` 和 `compare`
-
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 3)` 注释的 `demo` 和 `compare` 函数（`backpressure` 和 `main()` 已经为你写好）。
-
-### 写什么
-
-补全 `show_probe`、`demo` 和 `compare`：
-
-```rust
-priv fn show_probe() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let (accepted, overflow) = bounded_probe(2, 5)
-    std.sys.Stdio.write_out("probe accepted=${accepted.len()} overflow=${overflow.len()}\n")?
-}
-
-priv fn demo() needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    show_probe()?
-    let stats = run_pipeline(12, 2, 2, 10)?
-    let bounded = stats.max_in_flight <= 5
-    std.sys.Stdio.write_out("written=${stats.written} cap=2 max_in_flight=${stats.max_in_flight} bounded=$bounded\n")?
-}
-
-priv fn compare() needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    show_probe()?
-    let stats = run_pipeline(12, 2, 2, 10)?
-    assert stats.written == 12 && stats.max_in_flight <= 5
-    std.sys.Stdio.write_out("pipeline total=12 workers=2 cap=2 written=${stats.written} bounded=true\n")?
-}
-```
-
-### 为什么这样写
-
-`compare` 里用 `assert stats.max_in_flight <= 5` 守住背压不变量，但输出只打印确定性的 `bounded=true`——因为具体某次调度碰巧跑到峰值 `4` 还是 `5` 取决于线程排班，把确定性断言与可比对输出分开，跨语言脚本就不会因为偶然差 1 而误报失败。
-
-### 怎么验证
-
-在 `17-channel/starter` 目录下依次检查并运行三种模式：
+`TODO(Step 3)` 的两个入口都先检查容量为 2 的通道能接收多少个编号，再运行 `run_pipeline(12, 2, 2, 10)`。`demo` 打印实测峰值，`compare` 只检查上限并打印稳定的结果。
 
 ```sh
-blood check
 blood run
 blood run -- compare
 blood run -- backpressure
 ```
 
-两种容量都应写完 12 页。`cap=2` 时检查 `max_in_flight <= 5`，`cap=12` 时峰值最多为 12。实际峰值取决于任务调度，无需与章首示例完全一致。
+一次默认运行的输出如下。峰值受调度影响，验收条件是全部写完且峰值不超过 5。
 
----
-
-## 动手实验：用 `./lab.sh` 看懂线性 `Channel` 与 `Sink` 的编译保护
-
-回到 `17-channel/` 章根目录，运行 [lab.sh](lab.sh) 观察两个线性资源保护实验：
-
-```sh
-cd ..
-./lab.sh channel
-./lab.sh sink
-# 或一次跑完两个：
-./lab.sh
+```text
+probe accepted=2 overflow=3
+written=12 cap=2 max_in_flight=5 bounded=true
 ```
 
-1. **实验一 `channel`（[labs/channel.bad](labs/channel.bad) → [labs/channel.fixed](labs/channel.fixed)）**：
-   只调了 `Channel.close(ch)` 却忘了 `Channel.release(move ch)`，编译器直接拦住：
-   ```text
-   [access] rejected linear_not_consumed: linear value `ch` must be consumed before scope exit
-   ```
-   `close` 管的是逻辑关闭（唤醒阻塞方），`release` 才真正交还底层句柄。
-2. **实验二 `sink`（[labs/sink.bad](labs/sink.bad) → [labs/sink.fixed](labs/sink.fixed)）**：
-   建了 `let tx = ch.sink()` 却只释放了 `ch`、忘了 `Sink.release(move tx)`，同样触发 `linear_not_consumed`。只要少放回一个 `Sink`，接收端就可能永远等不到通道关闭——Blood 直接在编译期替你堵死了这类挂死 Bug。
-
----
-
-## 最终验收
-
-回到 `17-channel/starter/` 目录，跑完所有门禁检查：
+`backpressure` 把写入延迟改为 15 毫秒。这次在 Blood 0.0.25 上，容量为 2 和 12 时分别观察到 5 和 12 页。把下载任务数改为 4，容量改为 1，再写一条测试验证上限为 6。
 
 ```sh
-cd starter
 blood test
 blood check
-blood lint main.blood
-blood lint pipeline.blood
-blood lint channel_tests.blood
+for f in pipeline.blood main.blood channel_tests.blood; do blood lint "$f"; done
 blood build
+diff -u pipeline.blood ../solution/pipeline.blood
+diff -u main.blood ../solution/main.blood
 ```
 
-6 条测试、lint 与构建全绿后，回到 `17-channel/` 对比 `starter/` 与 `solution/`：
+### 复现写入失败时的等待
+
+临时去掉 `write_pages` 的 `errdefer`，只运行那条故意写入失败的测试，并限制执行时间。
 
 ```sh
-cd ..
-diff -ru starter solution
+blood test -k "write error" --timeout 3
 ```
 
----
+本次复测得到 `case timed out after 3000 ms`。恢复清理语句，再运行一次，验证调用方能收到错误。还可以把 `ready` 的容量临时设成 0。Blood 的 0 表示无界队列，这时 `jobs` 的容量仍然有限，生成的页面却可以全部堆在写入端。
 
-## Java、Go 与 Rust 对照
+回到章目录，运行 [`./lab.sh`](lab.sh) 对照通道和发送端各漏掉一次释放时的 `linear_not_consumed`。运行 [`./compare/run.sh starter`](compare/run.sh) 可以对照 [Java](compare/Pipeline.java)、[Go](compare/pipeline.go) 和 [Rust](compare/pipeline.rs) 如何结束接收循环。脚本比较的是写入数和是否满足上限，峰值不必完全相同。
 
-在 `17-channel/` 章根目录运行 [compare/run.sh](compare/run.sh)（需要 JDK 17+、Go 和 Rust 2021+），四门语言会同时跑完探测器与三段背压流水线并逐行核对输出：
-
-```sh
-# 用参考答案 solution/ 对照
-./compare/run.sh
-
-# 用你自己写好的 starter/ 对照
-./compare/run.sh starter
-```
-
-把四门语言实现同一条三段流水线的细节摊开来对比，优劣立见：
-
-- **Java · `ArrayBlockingQueue` 没有“关闭”概念**：
-  [compare/Pipeline.java](compare/Pipeline.java) 用容量为 2 的 `ArrayBlockingQueue` 做背压，但队列本身不能 `close()`，只能往队尾塞和工人数一样多的哨兵值（“毒丸” `0` / `new Page(0, "")`）来通知下游收工。
-- **Go · 有缓冲 `chan` + `sync.WaitGroup` 手动 `close`**：
-  [compare/pipeline.go](compare/pipeline.go) 的 `make(chan Page, 2)` 非常趁手，但 Go 通道的关闭时机必须靠自己守规矩——另起一个 goroutine 等 `workers.Wait()` 后再 `close(ready)`；要是不小心由两个生产者重复 `close` 或往已关通道发送，运行时会直接 `panic`。
-- **Rust · `mpsc::sync_channel` 单消费者限制**：
-  [compare/pipeline.rs](compare/pipeline.rs) 的 `sync_channel(2)` 靠所有 `Sender` 被 `drop` 自动关闭通道（思路和 Blood 的 `Sink.release` 很像），不过标准库 `mpsc` 是**多生产者单消费者**，所以两个下载工人抢 `jobs` 时，不得不额外把接收端包进一层 `Mutex<Receiver<usize>>`！
-
-| 对比维度 | Java（`ArrayBlockingQueue`） | Go（`chan`） | Rust（`mpsc::sync_channel`） | Blood 0.0.25（`Channel` + `Sink`） |
-|---|---|---|---|---|
-| 模型 | MPMC | MPMC | MPSC（多消费者需套 `Mutex`） | 原生 MPMC |
-| 满队非阻塞发送 | `offer(x)` 返回 `false` | `select { case ch <- x: default: }` | `try_send(x)` 返回 `Err(Full(x))` | `try_send(x)` 返回 `.Err(.Full { item })` |
-| 怎么通知下游结束？ | 约定毒丸哨兵值 | 手动调 `close(ch)`（重复关会 panic） | 最后一个 `Sender` 自动 `drop` | 最后一个 `Sink` 显式 `release` 自动关 |
-| 忘放回发送端会怎样？ | 无保护，消费者可能永久卡死 | 忘 `close` 则 `range` 永久死锁 | RAII 离开作用域自动 `drop` | 线性类型未消费直接**编译报错** |
-
----
-
-## 课后挑战
-
-做完主流程后，可以继续在 `starter/` 里尝试下面三个练习：
-
-1. **故意删掉 `errdefer` 看看会发生什么**：临时注释掉 `starter/pipeline.blood` 里 `write_pages` 的 `errdefer std.sync.Channel.close(ready)`，再给测试加一个超时运行 `blood test -k "write error" --timeout 3`。亲眼验证少了这一行之后，写盘报错是如何把上游卡死到超时的！（试完记得恢复 `errdefer`。）
-2. **改成 4 个工人 + `cap = 1`**：算一算这时理论上的 `max_in_flight` 天花板应该是多少（提示：`cap + workers + 1`），再用一条新测试验证你的心算结果。
-3. **测一测无界通道**：把 `Channel.new<Page>(cap)` 的容量临时改成 `0`（无界），跑一遍 `blood run -- backpressure`，感受一下“没有背压时，上游会瞬间把 12 页全部塞进缓冲”的现象。
-
-如果想查阅本机 `Channel`、`Sink` 与 `Atomic` 的完整方法签名，可以在 `starter/` 目录运行：
-
-```sh
-blood show std.sync.Channel
-blood show std.sync.Sink
-blood show std.sync.Atomic
-```
-
----
-
-流水线靠通道把消息一份份交接出去，任何两段都不碰同一块可变内存。但总有些业务天生绕不开**共享可变状态**——比如账户余额或商品库存，两个并发请求同时来扣同一笔钱怎么办？[第 18 章](../18-mutex/)我们把 `Shared<Mutex<T>>` 和 Channel 独占账本放上擂台正面交锋。
+[上一章 · 等待网络时谁占着线程](../16-io-concurrency/) · [目录](../README.md#章节目录) · [下一章 · 共享状态与互斥](../18-mutex/)

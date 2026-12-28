@@ -1,92 +1,48 @@
 # 06 · 提供图书 API
 
-[目录](../README.md#章节目录) · [上一章](../05-client/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../07-sqlite/)
+[目录](../README.md#章节目录) · [上一章](../05-client/) · [动手练习](#动手练习) · [下一章](../07-sqlite/)
 
-这一章我们写一个图书 HTTP 服务端：对 `GET /books` 返回书目列表，对 `GET /books/1`、`GET /books/2` 返回单本书，查不到的编号则返回 404。最有意思的地方在于：只需用 `@derive(http.Api)` 声明一次接口契约，Blood 就会顺手把服务端路由分发和类型安全的回环测试客户端一并生成出来。
+上一章，测试桩用一段预先写好的 JSON 回答 `GET /books/1`。现在我们来写真正的图书服务。除了按编号查一本书，它还接受 `GET /books`，返回整个目录。
 
-## 先看成品效果
-
-服务启动后会监听本机 `18766` 端口并把地址打印到标准错误流：
-
-```text
-http://127.0.0.1:18766/books
+```json
+[{"id":1,"title":"Blood"},{"id":2,"title":"Java"}]
 ```
 
-此时用 `curl` 请求不同路径，可以看到完整的响应：
+查询单本书时，客户端期待的是一个对象，哪怕整个目录里恰好也只有一本书，两个响应的格式依然不同。
 
-```sh
-curl -i http://127.0.0.1:18766/books
-# HTTP/1.1 200 OK ... [{"id":1,"title":"Blood"},{"id":2,"title":"Java"}]
-
-curl -i http://127.0.0.1:18766/books/1
-# HTTP/1.1 200 OK ... {"id":1,"title":"Blood"}
-
-curl -i http://127.0.0.1:18766/books/99
-# HTTP/1.1 404 Not Found ...
+```json
+{"id":1,"title":"Blood"}
 ```
 
-想提前试运行成品？可以到 `solution/` 启动服务，然后另开终端用上面的 `curl` 命令测试（试完按 `Ctrl+C` 停止）：
+在 Java 里，我们很可能会给控制器写两个方法，一个返回 `List<Book>`，另一个返回 `Book`。Blood 也可以从这两个方法的签名开始。它还能根据同一份声明生成一个懂得如何调用这两个方法的客户端。
 
-```sh
-cd 06-api/solution
-blood run
+## 客户端和服务端怎样共用同一条路径？
+
+以查书为例，客户端得把编号 1 写进 `/books/1`，服务端又要从同一个位置把它读出来。这两段代码一旦对路径的约定不一致，服务端就找不到对应的处理函数。把路径和方法签名写在一起，两边就能从同一份声明生成代码。
+
+```rust
+@derive(std.Json)
+pub struct Book { id: u64, title: str }
+
+@derive(http.Api)
+pub service Books {
+    @http.get(path: "/books")
+    fn list() -> Vec<Book>
+
+    @http.get(path: "/books/{id}")
+    fn get(id: u64) -> Book fails { std.NotFound }
+}
 ```
 
-接下来回到 `06-api/`，我们进入 `starter/`，分 3 步把服务端写出来。
+第一处 `@derive` 告诉编译器怎样把一本书和 JSON 相互转换。第二处 `@derive(http.Api)` 用在 `service Books` 上。`service` 声明可调用的操作，和 Java 接口一样，这里只写签名，先不指定从哪里查书。
 
----
+看 `get` 上面的路径。`/books/{id}` 里的 `id` 和方法参数同名。服务端收到 `GET /books/1` 时，生成的路由负责取出路径里的 `1`，按签名把它解析成 `u64`，再交给 `get`。反过来，调用生成的客户端方法 `api.get(1)`，它也知道如何把整数 1 填回路径。
 
-## 准备工作：进入 `starter/` 确认起点
+两个方法处理空结果的方式不同。书店暂时没有书，`list` 仍然可以成功返回 `[]`。请求一个不存在的编号，`get` 却没有一本合适的书可以返回。因此它的签名里多了 `fails { std.NotFound }`。这样就无需编造一本编号为 0、书名为空的书来表示缺失。
 
-打开 [starter/](starter/) 目录，你会看到三个文件：
+## 两本书的目录
 
-- [starter/package.blood](starter/package.blood)：包清单，声明了外部依赖 `http`（`source: .Blood`）以及运行所需的系统能力授权 `grants`。
-- [starter/package.lock](starter/package.lock)：依赖锁文件，锁定 `http` 依赖包版本。
-- [starter/main.blood](starter/main.blood)：源码骨架，**已经提前保留好了数据模型与服务契约**：
-  ```rust
-  @derive(std.Json)
-  pub struct Book { id: u64, title: str }
-
-  @derive(http.Api)
-  pub service Books {
-      @http.get(path: "/books")
-      fn list() -> Vec<Book>
-
-      @http.get(path: "/books/{id}")
-      fn get(id: u64) -> Book fails { std.NotFound }
-  }
-  ```
-  - `@derive(std.Json)`（我们在[第 03 章](../03-config/)见过）自动生成 `Book` 和 `Vec<Book>` 的 JSON 编解码；
-  - `@derive(http.Api)` 会根据 `service Books` 上的 `@http.get` 注解，自动生成 `Books.Http.App`（服务端路由处理器）以及 `Books.Http.Client`（类型安全的客户端，测试时特别好用）。
-
-> **关于联网拉取依赖的说明**：本章依赖外部 `http` 包。首次运行 `blood check` / `blood test` / `blood run` 时需要联网从 GitHub 拉取并缓存依赖，缓存到本地后即可离线运行。
-
-先进入 `starter/` 确认起点状态：
-
-```sh
-cd 06-api/starter
-blood check
-blood test --list
-```
-
-你会看到 `ok: check`，以及列出的 2 条按步骤标记的测试：
-
-- `@tag("step1")`：`catalog contains two starter books`
-- `@tag("step2")`：`read the catalog via loopback`
-
-> **动手前先跑一次 `blood test --tag step1` 看到红灯是正常的，写完代码再跑变绿才算过关**！中途随时可以对照 [solution/main.blood](solution/main.blood)。
-
----
-
-## Step 1：实现 `catalog`——准备初始书目
-
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 1)` 注释的 `catalog` 函数。
-
-### 写什么
-
-把 `catalog` 补全为：
+当前的目录很小，也不接受修改。每次调用都可以用同一个函数构造书单。
 
 ```rust
 priv fn catalog() -> Vec<Book> {
@@ -94,32 +50,7 @@ priv fn catalog() -> Vec<Book> {
 }
 ```
 
-### 为什么这样写
-
-1. **用返回值类型引导集合推断**：函数签名明确写了 `-> Vec<Book>`，所以函数体里的 `[...]` 字面量会自动被编译器推断成 `Vec<Book>` 动态列表，不用额外再写 `let` 变量标注类型。
-2. **先让数据来源保持简单**：把初始书目收口在 `catalog()` 里，后面的 `list` 和 `get` 都能直接调用它，也不用提前引入数据库状态。
-
-### 怎么验证
-
-运行第 1 步测试：
-
-```sh
-blood test --tag step1
-```
-
-预期 1 条测试通过（`passed=1 failed=0`），确认 `catalog()` 返回长度为 `2` 的列表且两本书分别是 `"Blood"` 和 `"Java"`。
-
----
-
-## Step 2：实现 `priv layer Shelf: Books`——用 `layer` 兑现服务契约
-
-### 改哪里
-
-继续编辑 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 2)` 注释的 `Shelf` 层定义。
-
-### 写什么
-
-把 `Shelf` 补全如下：
+要把书单接到刚才的服务上，需要为 `list` 和 `get` 提供实现。Blood 把这样一组实现称为 `layer`。`Shelf: Books` 可以读作「`Shelf` 实现了 `Books`」。
 
 ```rust
 priv layer Shelf: Books {
@@ -135,46 +66,54 @@ priv layer Shelf: Books {
 }
 ```
 
-### 为什么这样写
+`list` 直接交出整张书单。`get` 遍历时只读借用了每一本书，函数返回后局部向量 `books` 就不复存在。用 `book.clone()` 复制命中的那本书，调用方就能单独持有它。
 
-1. **`service` 定契约，`layer` 给实现**：在 Blood 里，接口定义（`pub service Books`）和具体业务实现（`priv layer Shelf: Books`）是分开写的。这样同一套接口既能挂在内存书架 `Shelf` 上，将来也能无缝换成真实数据库实现。
-2. **为什么返回的是 `book.clone()`**：`books` 是 `get` 函数体里的局部变量，循环结束后就会被销毁；用 `book.clone()` 复制出一份拥有独立所有权的 `Book`（我们在[第 02 章](../02-grades/)也用过 `.clone()`），才能安全地把找到的那本书返回给调用方。
-3. **找不到书时用 `fail std.NotFound {}`**：方法签名声明了 `fails { std.NotFound }`。当循环走完都没匹配到 `id` 时，执行 `fail std.NotFound {}` 抛出错误；由 `@derive(http.Api)` 生成的 `Books.Http.App` 会自动把这个错误映射成 HTTP `404` 状态码，刚好能被[第 05 章](../05-client/)客户端的 `.filter_status_ok()` 拦截。
-4. **用回环通道 `http.Call.Loopback` 测试全链路**：看看 `step2` 测试：
-   ```rust
-   provide { Shelf, Books.Http.App, http.Call.Loopback } {
-       let api = Books.Http.Client { base: "http://local" }
-       assert api.list()?.len() == 2
-       assert api.get(1)?.title == "Blood"
-       assert (try api.get(99)).is_err()
-   }
-   ```
-   这里的 `provide`（为代码块提供服务实现的依赖注入机制）把业务逻辑 `Shelf`、路由应用 `Books.Http.App` 以及内存回环传输 `http.Call.Loopback` 拼到了一起。`api.get(1)` 会真正走完“客户端编码请求 → 路由匹配 `/books/{id}` → 调用 `Shelf.get(1)` → JSON 序列化 → 客户端反序列化”整套流程，全程不用占用本机网络端口！
+如果请求的是 99 号书，循环结束时仍然没有匹配项。前几章用 `?` 把别处发生的错误传出去。这里是 `get` 自己发现书不存在，于是用 `fail` 报告签名里声明的 `std.NotFound`。`std.NotFound {}` 构造的错误不带额外字段。由 `http.Api` 生成的 `Books.Http.App` 负责把这次失败转成 HTTP 响应。
 
-### 怎么验证
-
-运行第 2 步测试：
-
-```sh
-blood test --tag step2
+```text
+HTTP/1.1 404 Not Found
 ```
 
-预期 1 条测试通过，验证列表长度为 `2`、编号 `1` 返回 `"Blood"`、编号 `99` 报错。
+```json
+{"title":"Not Found","status":404}
+```
 
-> **常见小坑**
-> - 在 `layer Shelf: Books` 内部编写 `list` 和 `get` 时，参数类型、返回类型和 `fails` 列表必须与 `service Books` 里的声明完全一致。
+到此为止，`Shelf` 中没有出现路径、状态码和 JSON。它只负责按编号找书。这让我们可以单独验证查书的逻辑，也可以连同路由一起测。
 
----
+## 穿过路由再查一次
 
-## Step 3：实现 `main`——把服务挂到 `18766` 端口上线
+如果继续沿用第 05 章的 `http.Client.Stub`，测试会读到事先登记的响应，根本不会调用 `Shelf`。要检查 `{id}` 能否传到 `get`，就得让请求真的经过生成的应用。
 
-### 改哪里
+```rust
+test "read the catalog via loopback" {
+    provide { Shelf, Books.Http.App, http.Call.Loopback } {
+        let api = Books.Http.Client { base: "http://local" }
+        assert api.list()?.len() == 2
+        assert api.get(1)?.title == "Blood"
+        assert (try api.get(99)).is_err()
+    }
+}
+```
 
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 3)` 注释的 `main` 函数。
+`Books.Http.Client` 是 `@derive(http.Api)` 为 `Books` 生成的客户端。上一章还要自己拼出请求路径、检查响应和解码图书，现在测试只需要传入服务地址，再调用 `list` 和 `get`。
 
-### 写什么
+`provide` 里依次选了三个实现。`Shelf` 负责查询，`Books.Http.App` 负责路由，`http.Call.Loopback` 把客户端的调用交给同一进程里的应用。`http://local` 用来构造 URL，这个测试无须在本机打开监听端口。
 
-把 `main` 补全为：
+`Books` 声明的 `list()` 不会失败，测试里却写了 `api.list()?`。调用者用的是 HTTP 客户端，哪怕查书本身总能成功，客户端仍有可能收不到响应，或者无法把响应读成书单。
+
+沿着第二条断言看，`api.get(1)` 生成请求，路由匹配 `/books/{id}`，`Shelf.get` 找到《Blood》。应用把书编码为 JSON，生成的客户端再解码成 `Book`，测试才读到 `title`。
+
+最后一条断言只要求调用失败。若将来服务把查无此书错误地映射成 500，`is_err()` 仍会通过。要把 404 也写进契约，可以把这一行收紧。
+
+```rust
+assert (try api.get(99)) is .Err(.Response { status: 404, .. })
+```
+
+`try` 把错误保存在 `Result` 中，`is` 检查外层的 `.Err` 和里面的 `.Response` 是否同时匹配。这里只关心 `status`，用 `..` 忽略其余字段。这样一来，连「没有收到 HTTP 响应」也不能冒充一次正确的 404。
+
+## 让上一章的客户端连进来
+
+把应用接到网络上，`Shelf` 和 `Books.Http.App` 都可以保留。入口提供 `std.sys.Host`，用系统的网络和 I/O 服务监听 18766 端口。
 
 ```rust
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
@@ -185,88 +124,48 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
 }
 ```
 
-### 为什么这样写
+`eprintln` 在调用 `serve` 之前就打印了地址。即使端口已被占用，仍有可能先看到这行字。要确认服务确实在工作，可以让上一章的客户端发送一次真实请求。路由注册冲突和网络 I/O 失败则由入口签名里的两种错误分别报告。
 
-1. **三块能力一次 `provide` 到位**：`http.serve(18766)?` 需要宿主系统网络与 I/O（`std.sys.Host`）、路由应用（`Books.Http.App`），而路由应用又依赖业务层（`Shelf`），所以这里把三者一起 `provide` 进去。
-2. **用 `eprintln` 提示服务已就绪**：`std.sys.Stdio.eprintln(...)` 会把监听地址立即打印到标准错误流，方便在终端里一眼看到服务已经启动并监听在 `18766` 端口。
-3. **声明 `http.RouteConflict` 与 `IoError`**：如果 `@derive(http.Api)` 发现了冲突路由，或者 `18766` 端口已经被其他程序占用，`http.serve(18766)?` 就会把对应错误交给调用方并安全退出。
+## 动手练习
 
-### 怎么验证
-
-先做静态检查，再启动服务：
+从仓库根目录进入[练习包](starter/)。[main.blood](starter/main.blood) 已有 `Book` 和 `Books` 的声明，项目使用和上一章相同的 [http 包](starter/package.blood)。
 
 ```sh
+cd 06-api/starter
 blood check
-blood run
+blood test --list
+blood test --tag step1
 ```
 
-当终端打印出 `http://127.0.0.1:18766/books` 后，另开一个终端依次用 `curl` 验证三条路径：
+起点有 2 条测试。第一组只有 1 条，初始的 `catalog` 返回空列表，它会在检查书目数量时失败。
 
-```sh
-curl -i http://127.0.0.1:18766/books
-curl -i http://127.0.0.1:18766/books/1
-curl -i http://127.0.0.1:18766/books/99
-```
-
-预期分别看到：
-- `/books` 返回 `200 OK` 和包含两本书的 JSON 数组 `[{"id":1,"title":"Blood"},{"id":2,"title":"Java"}]`；
-- `/books/1` 返回 `200 OK` 和 `{"id":1,"title":"Blood"}`；
-- `/books/99` 返回 `404`。
-
-测试完回到服务端终端按 `Ctrl+C` 停止即可；如果想顺手联调[第 05 章](../05-client/)（`blood run -- live`）或[第 08 章](../08-download/)，也可以先让它开着。
-
----
-
-## 最终验收
-
-在 `06-api/starter` 目录下执行四项门禁检查：
+1. 在 `TODO(Step 1)` 实现 `catalog`，保持 1 号《Blood》在前、2 号《Java》在后。运行 `blood test --tag step1`。
+2. 在 `TODO(Step 2)` 补好 `Shelf` 的两个方法。运行 `blood test --tag step2`，确认回环调用能列出书目、找到 1 号书并拒绝 99 号书。
+3. 在 `TODO(Step 3)` 补全入口。回环测试不会运行 `main`，还需要单独确认网络访问。
 
 ```sh
 blood test
 blood check
 blood lint main.blood
 blood build
+./lesson06
 ```
 
-全部通过后，对比一下你的代码与参考答案：
+保持服务运行，在仓库根目录执行以下命令。
 
 ```sh
-diff -u main.blood ../solution/main.blood
+curl -i http://127.0.0.1:18766/books
+curl -i http://127.0.0.1:18766/books/1
+curl -i http://127.0.0.1:18766/books/99
+(cd 05-client/solution && blood run -- live)
 ```
 
----
+三次查询应依次返回 200、200、404，最后一行打印 `#1 Blood`。停止服务后，在练习包里运行 `diff -u main.blood ../solution/main.blood`，对照[参考实现](solution/main.blood)。参考包只保留 1 条回环测试，没有分步标签。
 
-## Java / Rust 对照
+### 增加一个查询数量的接口
 
-把 `GET /books/{id}` 的路由与 404 处理放在三种语言里对照看看：
+在 `Books` 中声明 `@http.get(path: "/count")` 和 `fn count() -> u64`，在 `Shelf` 中实现 `count`，返回 `catalog().len()`。不必手写客户端方法，回环测试里可以直接加上 `assert api.count()? == 2`。
 
-```java
-// Java (Spring MVC)
-@GetMapping("/books/{id}")
-Book get(@PathVariable long id) {
-    return catalog().stream().filter(b -> b.id() == id).findFirst()
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-}
-```
+再向目录加入 3 号书《Rust》。更新目录长度和计数断言，增加 `api.get(3)` 的书名检查。这时再看 `catalog`，每次查询都要重新构造全部记录。要让目录能增删和改名，[下一章](../07-sqlite/)会先单独解决书名的存储问题。
 
-```rust
-// Rust (axum)
-async fn get_book(Path(id): Path<u64>) -> Result<Json<Book>, StatusCode> {
-    catalog().into_iter().find(|b| b.id == id)
-        .map(Json)
-        .ok_or(StatusCode::NOT_FOUND)
-}
-```
-
-- **契约与实现分离**：Spring MVC 和 Axum 都是直接在处理函数上绑路径或挂载 Router；而 Blood 先用 `service Books` 声明纯契约，再用 `layer Shelf: Books` 实现业务，最后在 `main` 或测试里通过 `provide` 决定接真实的 `http.serve` 还是内存 `http.Call.Loopback`，同时还顺带免费获赠了类型安全的 `Books.Http.Client`。
-
----
-
-## 课后挑战
-
-试着在 `starter/main.blood` 上完成下面两个扩展练习：
-
-1. **多加一本书**：往 `catalog()` 里添上第 3 本书（比如 `Book { id: 3, title: "Rust" }`），并同步更新回环测试里的 `api.list()?.len()` 断言为 `3`。
-   - **自测**：运行 `blood test` 确认回环测试通过，再启动 `blood run` 用 `curl -i http://127.0.0.1:18766/books/3` 验证能拿到第 3 本书。
-2. **加一个计数接口**：在 `service Books` 里新增 `@http.get(path: "/count") fn count() -> u64`，并在 `Shelf` 中实现它返回 `catalog().len()`。
-   - **自测**：先在 `step2` 回环测试里断言 `api.count()? == api.list()?.len()`，运行 `blood test` 通过后，再用 `curl http://127.0.0.1:18766/count` 实测返回结果。
+[上一章 · 用 HTTP 读取一本书](../05-client/) · [目录](../README.md#章节目录) · [下一章 · 用 SQLite 保存书名](../07-sqlite/)

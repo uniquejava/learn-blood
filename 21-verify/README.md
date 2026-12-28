@@ -1,102 +1,59 @@
 # 21 · 属性测试与模型检查
 
-[目录](../README.md#章节目录) · [上一章](../20-bookstore/) · [练习起点](starter/) · [参考答案](solution/)
+[目录](../README.md#章节目录) · [上一章](../20-bookstore/) · [动手练习](#动手练习) · [跨章练习](../ROADMAP.md)
 
-每页能放 25 行，怎么验证任意行数都能分到足够的页，最后一页也不多余？书店只有 3 本书，反复预留和归还后，怎么验证库存总数始终为 3？
+上一章的书店每卖出一本书，就在 `orders` 表里添一行。现在店员要按页查看订单，每页最多 25 行。刚好有 25 笔订单时，一页就够了。再来一笔，页面上就得出现通往第二页的链接。
 
-这一章用两种方法回答这两个问题。
+我们用 `page_count(rows)` 算出总页数，供页面生成链接。约定没有订单时不显示分页链接，页数为 0。这样就有了四个容易核对的例子。
 
-1. **属性测试**用 `std.Tape` 生成输入，检查分页结果应满足的性质。断言失败时，Blood 会尝试缩小反例，并给出 `--replay` 令牌供你复现。
-2. **模型检查**用 `pkg/verify` 描述库存状态和允许的动作，遍历模型中所有可达状态，检查库存总量。再用具体的转移测试确认每次操作确实移动了一本书。
+```rust
+assert page_count(0) == 0
+assert page_count(1) == 1
+assert page_count(25) == 1
+assert page_count(26) == 2
+```
 
-## 先看成品效果
+如果直接用 `rows / 25` 计算页数，整数除法会舍去余数，第二条和第四条断言就会失败。可一旦要检查更多行数，我们还得为每个输入算一遍正确答案。把实现里的公式搬进测试，很容易连错误也一起搬过去。
 
-运行成品程序 `main.blood`，会输出四个边界行数的分页结果：
+其实，只要有订单，就能用两个条件判断页数是否正确。**所有行都放得下，少一页就放不下。** 这样一来，无须预先知道答案，也能检查程序算出的页数。
+
+## 让测试自己挑行数
+
+```rust
+test "all rows fit on the pages" (seed: u64, mut random: std.Tape) {
+    let rows = random.pick(1000)
+    let pages = page_count(rows)
+    assert pages * 25 >= rows
+    if rows == 0 {
+        assert pages == 0
+    } else {
+        assert (pages - 1) * 25 < rows
+    }
+}
+```
+
+和普通的 `test` 相比，这里多了两个参数。测试运行器提供种子 `seed` 和一份可以记录、重放取值过程的 `std.Tape`。每次调用 `random.pick(1000)` 都会从 0 到 999 中取一个整数，并推进这份记录，所以参数写作 `mut random`。测试本身只用到了后者。
+
+这就是属性测试。我们把一组输入共同满足的条件写成断言，让运行器生成具体的例子。
+
+以 535 行为例。21 页只能放 525 行，第一条断言就会失败。多分一点，给 23 页呢？拿掉最后一页，剩下的 22 页还能放 550 行，最后一条断言又会失败。只有 22 页同时满足这两个条件。零行单独处理，因为这时根本没有最后一页可减。
+
+拿 `rows / 25` 那个版本跑一次，种子为 0 时，Blood 0.0.25 恰好挑中了 535。它还会尝试简化导致失败的输入。经过 14 次探测，失败依旧，行数从 535 缩到了 1。
 
 ```text
-pages(0)=0 pages(1)=1 pages(25)=1 pages(26)=2
+fail cases=1 seed=0: assertion_failed: 525 < 535
+original: bt1_34_lesson21.all rows fit on the pages_0_535
+shrink: 14/192 probes
+reduced: bt1_34_lesson21.all rows fit on the pages_0_1
 ```
 
-运行 `blood test` 时，分页属性测试默认在虚拟机中跑 8 个样例。其余三条测试检查分页边界、库存不变量和每个动作的结果。首次运行的输出节选如下。
+这个过程称为收缩。`original` 和 `reduced` 后面的两串文字分别记录原始输入和缩小后的输入，测试运行器可以用它们重放失败。最后只剩一笔订单，程序却连一页也没分到。
 
-```text
-lesson21.all rows fit on the pages (depth 0, Direct) vm
-  pass cases=8
-ok listed=0 picked=4 executed=4 passed=4 failed=0 skipped=0 refused=0
-```
+## 测试里的乘法也可能溢出
 
-从仓库根目录运行参考答案。
+最常用的修正是 `(rows + 24) / 25`。在刚才的抽样范围内，这个公式完全够用。可函数接受的是 `u64`，传入 `std.u64.MAX` 时，加法本身就会溢出。
 
-```sh
-(cd 21-verify/solution && blood test && blood run)
-```
-
-括号里的命令在子 Shell 中执行，结束后终端仍在仓库根目录。
-
----
-
-## 准备工作：认识目录结构并确认起点
-
-打开 [starter/](starter/) 目录，里面有四个文件：
-
-- [starter/package.blood](starter/package.blood)：包清单，通过 `test_deps: [Dep { name: "verify", source: .Blood }]` 仅在测试阶段引入 `verify`，无需额外的 `caps` 或 `grants`。
-- [starter/package.lock](starter/package.lock)：依赖锁文件，固定 `verify` 的精确版本（`test_only: true`）。
-- [starter/main.blood](starter/main.blood)：源码骨架，刻意预埋了经典的 `rows / 25` 分页 Bug（Step 1）和待补全的库存状态转移函数 `apply_action`（Step 2）。
-- [starter/verify_tests.blood](starter/verify_tests.blood)：独立测试文件，包含 Step 1 的 `std.Tape` 属性测试与边界测试，以及 Step 2 的有限状态模型检查和动作测试。
-
-先进入 `starter/` 确认起步状态：
-
-```sh
-cd 21-verify/starter
-blood check
-blood test --list
-```
-
-你会看到 `ok: check`，以及列出的 4 条测试（注意第一条结尾标的是 `vm`——带 `std.Tape` 的属性测试固定在 VM 上运行）：
-
-- `@tag("step1")`：`all rows fit on the pages`（`vm`）
-- `@tag("step2")`：`each action moves one copy or rejects an empty source`（`native`）
-- `@tag("step1")`：`page count handles boundaries without overflow`（`native`）
-- `@tag("step2")`：`reserving and releasing preserve all three copies`（`native`）
-
----
-
-## Step 1：先亲眼看 `std.Tape` 抓出分页 Bug 并收缩到最小反例，再修复 `page_count`
-
-### 先跑红灯：体验自动收缩与 `--replay`
-
-先保留起始代码，用种子 0 运行分页属性测试。
-
-```sh
-blood test --seed 0 -k 'all rows fit on the pages'
-```
-
-`rows / 25` 向下取整，给 535 行数据只分配了 21 页，最多放下 525 行。Blood 0.0.25 经过 14 次探测，把反例缩小到 **1 行**。
-
-```text
-lesson21.all rows fit on the pages (depth 0, Direct) vm
-  fail cases=1 seed=0: assertion_failed: 525 < 535
-  original: bt1_34_lesson21.all rows fit on the pages_0_535
-  shrink: 14/192 probes
-  reduced: bt1_34_lesson21.all rows fit on the pages_0_1
-  rerun: blood test --replay 'bt1_34_lesson21.all rows fit on the pages_0_1' --engine vm
-```
-
-顺手执行它打印的 `--replay` 命令，可以精准复现 `1` 行这个最小失败现场：
-
-```sh
-blood test --replay 'bt1_34_lesson21.all rows fit on the pages_0_1' --engine vm
-```
-
-输出会直接报出 `assertion_failed: 0 < 1`。
-
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 1)` 注释的 `page_count` 函数。
-
-### 写什么
-
-把 `rows / 25` 改成既向上取整、又绝不会在 `std.u64.MAX` 附近溢出的写法：
+可以从最后一行的位置推导一个等价的算法。第 26 行前面有 25 行，刚好占满一页，它自己落在第二页。第 25 行前面只有 24 行，还没占满一页，它自己就在第一页。
 
 ```rust
 pub fn page_count(rows: u64) -> u64 {
@@ -104,54 +61,35 @@ pub fn page_count(rows: u64) -> u64 {
 }
 ```
 
-### 为什么这样写
+先排除 0，再减 1，除以 25 以后也有足够的余地加 1。现在能不能让上面的属性测试直接抽取整个 `u64` 范围？
 
-1. **检查页数是否恰好够用**。[verify_tests.blood](starter/verify_tests.blood) 通过 `random.pick(1000)` 抽取 0 到 999 行的输入。
-   ```rust
-   assert pages * 25 >= rows
-   if rows == 0 {
-       assert pages == 0
-   } else {
-       assert (pages - 1) * 25 < rows
-   }
-   ```
-   第一条断言保证所有行都放得下。零行时必须返回零页。有数据时，少一页就必须放不下。接近 `std.u64.MAX` 时，连正确页数乘以 25 都可能溢出，所以单独用边界测试核对最大行数对应的页数。
-
-2. **为什么不写 `(rows + 24) / 25`？**
-   当 `rows` 接近 `std.u64.MAX` 时，`rows + 24` 会先整数溢出。先判 `rows == 0` 返回 `0`，再算 `(rows - 1) / 25 + 1`，在 `0..=std.u64.MAX` 全域都安全。
-
-### 怎么验证
-
-```sh
-blood test --tag step1
-```
-
-预期 2 条测试全部变绿。想更彻底地压测一下？可以顺手跑 1024 个随机种子：
-
-```sh
-blood test --seeds 1024 -k 'all rows fit on the pages'
-```
-
----
-
-## Step 2：实现 `apply_action`——用 `pkg/verify` 穷举图书预留状态机
-
-属性测试靠随机抽样，而**模型检查（Model Checking）**在状态空间有限时直接做**穷举证明**。这一步延续[第 20 章](../20-bookstore/)的书店主题：一共有 **3 本书**，每本书要么在架（`available`），要么被预留（`reserved`），有两个动作：
-
-- `Reserve`：当 `available > 0` 时，把 1 本书从 `available` 挪到 `reserved`；
-- `Release`：当 `reserved > 0` 时，把 1 本书从 `reserved` 挪回 `available`。
-
-两个动作都只能移动一本书。来源为空时返回 `.None`。模型检查的不变量是**每个可达状态都满足 `s.available + s.reserved == 3`**。
-
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 2)` 注释的 `apply_action` 函数。
-
-### 写什么
-
-补全 `apply_action`：
+还有一处乘法。即便 `pages` 完全正确，最后一页的容量也可能让 `pages * 25` 超出 `u64`。因此这里把随机输入限制在小范围，另写一条不需要乘法的边界断言。`std.u64.MAX` 除以 25 余 15，确实需要多一页。
 
 ```rust
+assert page_count(std.u64.MAX) == std.u64.MAX / 25 + 1
+```
+
+## 库存一共只有四种状态
+
+假设书店准备推出一项新服务。顾客可以先预留一本书，稍后再决定是否下单。预留后，其他人能买到的书少了一本。顾客取消预留，这本书就重新上架。
+
+测试 `page_count` 时，给出行数就能算出唯一的答案。现在即使只测试「取消预留」这一个动作，也要知道此前有没有人预留过书。我们要检验的规则是，无论怎样交替预留和取消，在架和预留的数量相加始终等于原来的库存。
+
+先把范围缩小到同一种书的三本库存，暂时只考虑预留和取消两个动作。每本书要么在架，要么已被预留。用一对整数 `(在架, 预留)` 表示当前状态，向右走一步是预留，向左走一步是取消。
+
+```text
+(3, 0) ⇄ (2, 1) ⇄ (1, 2) ⇄ (0, 3)
+```
+
+虽然「预留、取消、再预留」可以无限重复，回到 `(2, 1)` 后，能做的事和上次完全一样。只要下一步仅取决于当前这两个数，检查过一个状态的所有出路之后，再次遇到它就不用重查了。这使得穷举成为可能。
+
+```rust
+@derive(Copy, Eq, Hash)
+priv struct StockState { available: u64, reserved: u64 }
+
+@derive(Copy)
+priv enum StockAction { Reserve, Release }
+
 priv fn apply_action(s: StockState, action: StockAction) -> Option<StockState> {
     match action {
         .Reserve if s.available > 0 => .Some(StockState { available: s.available - 1, reserved: s.reserved + 1 }),
@@ -161,49 +99,96 @@ priv fn apply_action(s: StockState, action: StockAction) -> Option<StockState> {
 }
 ```
 
-### 为什么这样写
+检查器需要记住哪些状态已经访问过。`Eq` 让它能比较两份库存，`Hash` 让它能在哈希表里查找这对数字。每个分支里的 `if` 是匹配的附加条件。比如在 `(3, 0)` 取消预留，动作虽然是 `.Release`，却没有已预留的书可退，最后一个分支就返回 `.None`。
 
-1. **看一眼 [verify_tests.blood](starter/verify_tests.blood) 里的 `verify.Model<StockState, StockAction>`**：
-   - `init`：放入初始状态 `{ available: 3, reserved: 0 }`；
-   - `actions`：列出当前状态下允许执行的动作（`Reserve` / `Release`）；
-   - `step`：调用我们写的 `apply_action(s, a)` 计算下一状态；
-   - `check`：一旦 `s.available + s.reserved != 3`，就向 `broken` 报告 `verify.FailureId.invariant("stock", .Custom("total_changed"))`。
-2. **用 `sp.explore` 穷举证明，并同时断言图规模**：
-   ```rust
-   let sp = verify.spec<StockModel, StockState, StockAction>(StockModel {})
-   let space = sp.explore(.{ name: "bookstore" })
-   assert space.states_len() == 4
-   assert space.generated_edges() == 6
-   ```
-   `sp.explore(...)` 会断言结论为 `.Proved`。按 `(在架, 预留)` 排列，预期状态图为 `(3,0) ⇄ (2,1) ⇄ (1,2) ⇄ (0,3)`，共 4 个状态、6 条有向边。
+### 怎样让检查器遍历这张图
 
-   **为什么还要单独测试动作？** 如果归还时直接返回 `.Some(s)`，连续预留仍能走遍 4 个状态。归还操作虽然变成原地不动，总量和边数却都没变。第二条测试逐一核对 6 条边的目标，还会检查模型跳过的两种非法动作，即无书可预留和无书可归还。
-3. **如果写错了会怎样？**
-   假设你在 `.Release` 分支里手滑把 `available + 1` 写上了，却忘了写 `reserved - 1`：运行 `blood test --tag step2` 时，`verify` 立刻会报出：
-   ```text
-   expected proved, got violated bookstore stock custom:total_changed: bookstore breaks stock custom:total_changed after 2 steps
-   ```
-   检查 `sp.try_explore(...).verdict` 的 `.Violated` 分支，从 `witness` 的 `.Trace` 中可以读出最短反例路径：`[StockAction.Reserve, StockAction.Release]`。
+从初始状态出发，列举每一步允许的动作，检查每个能到达的状态是否满足同一条规则，这就是本例的模型检查。`verify` 包用 `Model` 约定如何描述这个状态机。下面的 `StockModel` 自身没有字段。变化的库存由检查器通过 `s` 传给它，动作由 `a` 传入。`init` 和 `actions` 都向调用方提供的向量里追加结果。
 
-### 怎么验证
+```rust
+@derive(Copy)
+priv struct StockModel {}
+
+impl verify.Model<StockState, StockAction> for StockModel {
+    fn init(_m: Self, mut out: Vec<StockState>) {
+        out.push(StockState { available: 3, reserved: 0 })
+    }
+
+    fn actions(_m: Self, s: StockState, mut out: Vec<StockAction>) {
+        if s.available > 0 { out.push(.Reserve) }
+        if s.reserved > 0 { out.push(.Release) }
+    }
+
+    fn step(_m: Self, s: StockState, a: StockAction) -> Option<StockState> {
+        apply_action(s, a)
+    }
+
+    fn check(_m: Self, s: StockState, mut broken: Vec<verify.FailureId>) {
+        if s.available + s.reserved != 3 {
+            broken.push(verify.FailureId.invariant("stock", .Custom("total_changed")))
+        }
+    }
+}
+```
+
+从 `init` 给出的 `(3, 0)` 出发，`actions` 只列出预留。`step` 执行它，得到 `(2, 1)`。在这个新状态上，预留和取消都合法，于是检查器会沿两个方向继续探索。它对每个状态都用 `check` 检查同一个不变量，即库存总数始终为 3。检查失败时，`broken` 里会留下一个名为 `total_changed` 的记录。
+
+```rust
+let sp = verify.spec<StockModel, StockState, StockAction>(StockModel {})
+let space = sp.explore(.{ name: "bookstore" })
+assert space.states_len() == 4
+assert space.generated_edges() == 6
+```
+
+`spec` 把模型、状态和动作的类型配在一起。`explore` 的参数是给这次检查命名的配置，`.{ ... }` 省略了能由参数位置推断出的类型名。如果检查器无法证明不变量，`explore` 就会让测试失败。后两条断言还要求它找到 4 个状态和 6 条有向边。图上有 3 对相邻状态，每对可以来回走，恰好是 6 条边。
+
+### 取消预留时什么也没做，检查能通过吗？
+
+把 `.Release` 的成功分支临时换成 `.Some(s)`。库存总数显然没变。连续预留仍然可以访问全部 4 个状态，原来的 3 条返回边现在各自指向自己，总边数也没变。刚才的测试会通过。
+
+所以还需要一条直接检查动作的测试。把上图从左到右的四个状态依次放进 `states`，逐对核对目的地。
+
+```rust
+assert apply_action(states[0], .Release) == .None
+assert apply_action(states[3], .Reserve) == .None
+for i in 0..3 {
+    assert apply_action(states[i], .Reserve) == .Some(states[i + 1])
+    assert apply_action(states[i + 1], .Release) == .Some(states[i])
+}
+```
+
+开头的两条断言也有独立的用处。模型在列举动作时就排除了这两种请求，遍历再完整也不会执行它们。
+
+回到书店。这里验证了这两个动作如何改变三本书的库存。模型里没有数据库、事务或两个同时下单的顾客。要检验实际程序在写订单失败时会不会恢复库存，仍然需要[第 20 章的回滚测试](../20-bookstore/starter/bookstore_tests.blood)。
+
+## 动手练习
+
+从仓库根目录进入[练习包](starter/)，只改 [main.blood](starter/main.blood)。四条测试都在 [verify_tests.blood](starter/verify_tests.blood) 里。[包清单](starter/package.blood)把 `verify` 列在 `test_deps`，运行演示程序时不需要引入模型检查器。
+
+```sh
+cd 21-verify/starter
+blood check
+blood test --list
+blood test --seed 0 -k 'all rows fit on the pages'
+```
+
+保留原来的整数除法，先观察 535 行的失败。`-k` 按名称筛选测试，`--seed` 指定生成输入所用的种子。执行报告中给出的重放命令，确认收缩后的例子报出 `0 < 1`。
+
+```sh
+blood test --replay 'bt1_34_lesson21.all rows fit on the pages_0_1' --engine vm
+```
+
+在 `TODO(Step 1)` 修正 `page_count`。第一组有两条测试，分别检查抽样性质和边界值。沿用刚才的重放命令，原本失败的输入现在也应通过。报告可能同时出现 `NON-DETERMINISTIC (if code is unchanged)`。这个提示以代码没变为前提，这里重放前已经修过 `page_count`。
+
+```sh
+blood test --tag step1
+blood test --seeds 1024 -k 'all rows fit on the pages'
+```
+
+在 `TODO(Step 2)` 实现 `apply_action`。用图上的两端检查空库存的处理，再检查中间两种状态各能向哪边走。
 
 ```sh
 blood test --tag step2
-```
-
-预期两条测试都通过。状态数和边数由测试中的断言核对，终端默认只输出测试摘要。
-
-> **小提示**
-> - 本章的 `verify` 放在 `test_deps` 中，只有 `blood test` 会编译它；`blood run` 产物不带任何测试框架依赖。
-> - `sp.explore()` 遇到违例会直接断言失败；想在测试里自己读出状态图统计或反例轨迹，用 `sp.try_explore()`。
-
----
-
-## 最终验收
-
-在 `21-verify/starter` 目录下运行以下命令，确认 4 条测试通过，再检查、构建并运行程序。
-
-```sh
 blood test
 blood check
 blood lint main.blood
@@ -212,17 +197,25 @@ blood build
 blood run
 ```
 
-全部绿灯后，可以对比一下 `starter/` 与 `solution/`：
+第二组 2 条，全包 4 条。模型的状态数和边数由断言核对，入口只展示分页结果。
 
-```sh
-cd ..
-diff -ru -x lesson21 -x .blood starter solution
+```text
+pages(0)=0 pages(1)=1 pages(25)=1 pages(26)=2
 ```
 
----
+[参考包](solution/)也保留了两组标签。用 `diff -u main.blood ../solution/main.blood` 对照实现。
 
-## 课后挑战
+### 两个错误，哪条测试会发现？
 
-1. **故意写错 `Release` 看最短反例**：在 `starter/main.blood` 里临时把 `reserved: s.reserved - 1` 改为 `reserved: s.reserved`，跑 `blood test --tag step2` 观察报错；再用 `sp.try_explore(.{ name: "bookstore" })` 检查违例轨迹（记得测完恢复正确代码）。
-2. **加一个 `sold` 字段与 `Fulfill` 动作**：把 `StockState` 扩成 `{ available: u64, reserved: u64, sold: u64 }`，新增 `StockAction.Fulfill`（当 `reserved > 0` 时把 1 本书从 `reserved` 挪到 `sold`），保持不变量 `available + reserved + sold == 3`，看看可达状态数和边数各变成了多少？
-3. **继续深入**：运行 `blood guide testing` 或 `blood show --sig verify.property verify.compare verify.breaks`，了解 `verify.property`、`verify.compare` 差分测试和 `verify.breaks` 变异检查。
+每次只改 `.Release` 成功分支的一处，运行 `blood test --tag step2`，然后恢复。
+
+| 修改 | 模型检查 | 动作测试 |
+|---|---|---|
+| 直接返回 `.Some(s)` | 通过 | 失败，取消后仍停在原处 |
+| 在架加一，预留数保持不变 | 失败，报告 `total_changed after 2 steps` | 失败，返回的库存不对 |
+
+第二个错误只需要两步就能重现。先预留，`(3, 0)` 变成 `(2, 1)`。再取消，错误的实现会得到 `(3, 1)`。需要在测试里读取反例路径时，可以用 `sp.try_explore(.{ name: "bookstore" })` 查看返回的裁决和轨迹。
+
+还可以把已售数量 `sold` 加进模型，让 `Fulfill` 把一本已预留的书改为已售。先画出现在能到达的状态，考虑哪些动作还可逆，再把不变量改成 `available + reserved + sold == 3`，用检查器核对状态数和边数。
+
+[上一章 · 本地图书订购服务](../20-bookstore/) · [目录](../README.md#章节目录) · [跨章练习](../ROADMAP.md)

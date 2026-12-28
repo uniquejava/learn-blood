@@ -1,141 +1,112 @@
 # 08 · 并发下载两本书
 
-[目录](../README.md#章节目录) · [上一章](../07-sqlite/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../09-injection/)
+[目录](../README.md#章节目录) · [上一章](../07-sqlite/) · [动手练习](#动手练习) · [下一章](../09-injection/)
 
-这一章我们写一个并发下载器：同时发起两个 HTTP 请求去拉两本书，哪怕其中一本挂了，另一本也要照样落盘保存（单次请求的基础写法我们在[第 05 章](../05-client/)学过，本地联调的服务端在[第 06 章](../06-api/)）。
+第 06 章的图书目录里有两本书，编号分别为 1 和 2。现在我们想把两本书的资料下载到本地，每本书存一个文件，供其他程序离线读取。
 
-## 先看成品效果
-
-先把[第 06 章的参考答案服务](../06-api/solution/)启动起来，再运行下载器，终端会打印下载统计并生成 `book-1.json` 和 `book-2.json`：
-
-```sh
-saved 2/2
+```text
+book-1.json    {"id":1,"title":"Blood"}
+book-2.json    {"id":2,"title":"Java"}
 ```
 
-打开两个文件，里面分别是从服务端拉回来的两本书 JSON：
+两次请求互不依赖。即使第一本书迟迟没有响应，第二本也可以先下载完。可如果按下载完成的先后顺序给文件编号，读者打开 `book-1.json`，看到的就可能是《Java》。
 
-```json
-{"id":1,"title":"Blood"}
-{"id":2,"title":"Java"}
-```
+文件名得跟着请求走。即使第一本书下载失败，第二本也要写进 `book-2.json`。
 
-想提前体验成品效果？可以先开两个终端运行 `solution/`：
+## 把两次请求放进同一批
 
-```sh
-# 终端 A：启动 06-api 服务端
-cd 06-api/solution
-blood run
-```
-
-```sh
-# 终端 B：运行 08-download 成品
-cd 08-download/solution
-blood run
-cat book-1.json book-2.json
-```
-
-试完记得回到 `08-download/`，进入 `starter/` 亲手实现并发下载与部分失败隔离。
-
----
-
-## 准备工作：进入 `starter/` 确认起点
-
-打开 [starter/](starter/) 目录，里面有三个文件：
-
-- [starter/package.blood](starter/package.blood)：包清单，声明外部依赖 `http`（`source: .Blood`）以及网络/调度能力授权 `grants`。
-- [starter/package.lock](starter/package.lock)：依赖锁文件，固定 `http` 包版本。
-- [starter/main.blood](starter/main.blood)：源码骨架，留好了 `download` 和 `main` 的 `TODO(Step N)` 占位与两条测试。
-
-> **关于联网拉取依赖的说明**：本章依赖外部包 `http`。首次运行 `blood check` / `blood test` / `blood run` 时需要联网从 GitHub 拉取并缓存依赖；缓存到本地后就可以离线运行了。
-
-先进入 `starter/` 检查起步状态：
-
-```sh
-cd 08-download/starter
-blood check
-blood test --list
-```
-
-你会看到 `ok: check`，以及列出的 2 条 `@tag("step1")` 测试：
-
-- `downloads both books when both succeed`
-- `one failed request does not discard the other`
-
-> **动手前先跑一次 `blood test --tag step1` 看到红灯是正常的，写完代码再跑变绿才算过关**！卡壳时随时可以对照 [solution/main.blood](solution/main.blood)。
-
----
-
-## Step 1：实现 `download`——并发批量请求并只保存成功的响应
-
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 1)` 注释的 `download` 函数。
-
-### 写什么
-
-把 `download` 补全如下：
+先看能不能沿用第 05 章的 `fetch` 函数，分别调用 `fetch(1)?` 和 `fetch(2)?`。它的最后一行是这样写的。
 
 ```rust
-priv fn download() -> u64 needs { http.Client, std.sys.Fs } fails { std.sys.IoError } {
-    let requests: Vec<http.ClientRequest> = []
-    for id in 1..=2 {
-        let url = "http://127.0.0.1:18766/books/$id"
-        requests.push(http.ClientRequest.get(url)
-            .with_timeout(http.ClientTimeout { total_ms: 5000 })
-            .with_max_response_bytes(65536))
-    }
-    // 返回顺序与请求顺序相同，即使第二个请求先完成。
-    let results = http.Client.execute_all(requests.view_of(), 2)
-    let saved: u64 = 0
-    for i in 0..results.len() {
-        if results[i] is .Ok(response) {
-            if response.is_ok() {
-                let path = "book-${i + 1}.json"
-                std.sys.Fs.write(path, response.bytes().to_vec())?
-                saved += 1
-            }
-        }
-    }
-    saved
+http.Client.execute(req)?.filter_status_ok()?.json<Book>()?
+```
+
+它适合查询一本书。调用方要拿到一个 `Book`，请求失败、状态码不对、正文无法解码，任何一步出错都可以提早返回。要是把这行代码放进循环，第一次请求出错时，函数就返回了，第二次请求甚至还没发出去。
+
+在循环里分别处理错误，能保证第二次请求有机会发出去，但仍要等第一次请求结束。要让两个请求同时进行，可以先按书号构造请求，再把整批请求交给客户端。
+
+```rust
+let requests: Vec<http.ClientRequest> = []
+for id in 1..=2 {
+    let url = "http://127.0.0.1:18766/books/$id"
+    requests.push(http.ClientRequest.get(url)
+        .with_timeout(http.ClientTimeout { total_ms: 5000 })
+        .with_max_response_bytes(65536))
 }
 ```
 
-### 为什么这样写
+`1..=2` 包含右端点，与下文遍历下标的 `0..results.len()` 不同。每次请求的总超时设为 5 秒，响应体最多 65,536 字节。对这里的图书资料来说，64 KiB 已经相当宽裕。
 
-1. **闭区间 `1..=2` 与请求防御上限**：`1..=2` 会依次取 `1` 和 `2`（与不含右端点的 `0..results.len()` 不同）。每个请求除了 5000 毫秒超时，还加上了 `.with_max_response_bytes(65536)`，把单份响应体积限制在 64 KiB 以内，防止服务端返回超大体积把内存撑爆。
-2. **`execute_all` 并发执行并保证顺序对齐**：`http.Client.execute_all(requests.view_of(), 2)` 的第二个参数 `2` 是最大并发数（改成 `1` 就会变成串行排队）。即使第二个请求在网络上先返回，返回的 `results` 数组依然严格按照 `requests` 的下标排列，`results[0]` 永远对应第 1 本书、`results[1]` 永远对应第 2 本书。
-3. **两层 `if` 各自挡住不同层面的失败**：
-   - 外层 `if results[i] is .Ok(response)`：挡掉网络不通、连接被拒绝或超时等传输层错误（这些在 `results[i]` 里是 `.Err(...)`）；
-   - 内层 `if response.is_ok()`：挡掉虽然连上了服务器、但对方返回 `404` 或 `503` 等非 2xx 状态码的情况。
-   只有两关都过，才会把正文落盘并把 `saved` 加 1；失败的那一本既不写入空文件，也不会覆盖磁盘上原本已经存在的旧文件。
-4. **为什么写 `response.bytes().to_vec()`**：`response.bytes()` 返回的是借用的字节切片视图，调用 `.to_vec()` 会复制一份拥有独立所有权的 `Vec<u8>` 交给 `std.sys.Fs.write` 写入磁盘（下载器按原样落盘，不去解析 JSON 合法性）。只有在写本地文件本身出 I/O 错时，行尾的 `?` 才会中断整个下载过程。
-5. **用 `MemFs` + `Stub` 在内存里测部分失败**：`step1` 测试通过 `provide { std.sys.MemFs, http.Client.Stub(.empty()) }`（结合了[第 03 章](../03-config/)的内存文件系统和[第 05 章](../05-client/)的 HTTP 测试桩）模拟第 1 本 `503`、第 2 本 `200` 的场景，验证只写出了 `book-2.json` 而没有写出 `book-1.json`。
-
-### 怎么验证
-
-运行第 1 步测试：
-
-```sh
-blood test --tag step1
+```rust
+let results = http.Client.execute_all(requests.view_of(), 2)
 ```
 
-预期 2 条测试全部通过（`passed=2 failed=0`）。
+`view_of()` 把向量里的请求借给客户端，省去复制整批请求。第二个参数限制同时在途的请求数。上限设为 2，就允许两个请求的等待时间重叠。调用返回时，我们一次拿到整批结果，排列顺序和请求一致。
 
-> **常见小坑**
-> - 注意 `for id in 1..=2` 中间是 `..=`（包含 `2`），如果误写成 `1..2` 就只会发 1 个请求。
-> - 落盘路径 `"book-${i + 1}.json"` 别忘了 `+ 1`，因为 `results` 的下标 `i` 从 `0` 开始。
+这里没有 `?`。把返回值的类型写全，就能看出原因。
 
----
+```rust
+let results: Vec<Result<http.ClientResponse, http.ClientError>> =
+    http.Client.execute_all(requests.view_of(), 2)
+```
 
-## Step 2：实现 `main`——装配 `PoolTasks` 与 `Client.Reactor`
+向量的每一项都是一个 `Result`。收到响应时，这一项是 `.Ok(response)`。连接失败等错误会留在对应位置的 `.Err(error)` 里。即使 `results[0]` 是错误，`results[1]` 仍然对应第二个请求。
 
-### 改哪里
+## 收到响应，还要再判断一次
 
-继续编辑 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 2)` 注释的 `main` 函数。
+假设查询第一本书时，服务暂时不可用，返回 HTTP 503。此时 `results[0]` 里装着响应，包括状态码和正文。对 HTTP 客户端来说，这次通信已经完成，结果是 `.Ok(response)`。可下载器要保存的是图书资料，把一段服务不可用的说明存进 `book-1.json` 显然不合适。
 
-### 写什么
+```rust
+let saved: u64 = 0
+for i in 0..results.len() {
+    if results[i] is .Ok(response) {
+        if response.is_ok() {
+            let path = "book-${i + 1}.json"
+            std.sys.Fs.write(path, response.bytes().to_vec())?
+            saved += 1
+        }
+    }
+}
+saved
+```
 
-把 `main` 补全如下：
+外层的 `is .Ok(response)` 匹配成功，才能检查内层的 `response.is_ok()`。后者判断状态码是否在 200 到 299 之间。于是请求超时会被第一层跳过，503 会被第二层跳过。
+
+`response.bytes()` 借出正文的字节切片，`to_vec()` 复制成文件接口需要的字节向量。下载器原样保存正文，不要求它能解码成 `Book`。如果服务返回 200 和一份空对象 `{}`，这段代码照样会写文件。
+
+写文件时用了 `?`。它决定了另一种失败的处理方式。
+
+```rust
+priv fn download() -> u64 needs { http.Client, std.sys.Fs } fails { std.sys.IoError }
+```
+
+如果一本书没能下载，循环还有机会保存另一本，最后返回实际保存数。如果本地写入失败，`download` 立即把 I/O 错误交给调用方，已经写好的文件仍在。这也是为什么 `saved += 1` 要放在写入成功之后。
+
+还有一个容易忽略的前提。这里恰好按 1、2 的顺序构造请求，才能用 `i + 1` 还原编号。若请求改为 7、2，客户端依旧保证结果顺序，文件名却要改用原始编号列表里的 `ids[i]`。
+
+## 只有第二本下载成功
+
+让测试桩给第一本书返回 503，给第二本书返回 200 和 `{}`。第二份正文故意省去了 `id` 和 `title`。如果下载器仍然调用 `.json<Book>()`，这份响应也会被丢掉。
+
+```rust
+test "one failed request does not discard the other" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/books/1", 503, "busy")
+        http.ClientStubCtrl.on_get("/books/2", 200, "{}")
+        assert download()? == 1
+        assert !std.sys.Fs.exists("book-1.json")?
+        assert std.sys.Fs.read_text("book-2.json")? == "{}"
+    }
+}
+```
+
+第一条断言检查保存数。后两条断言能排除另一种很隐蔽的错误。假如先滤掉失败项，再给剩下的响应从 1 开始编号，保存数仍然是 1，文件名却错了。
+
+`MemFs` 让每次测试都从空目录开始。真正在磁盘上多跑几次，还得留意旧文件。跳过一次失败的请求不会删除上一次下载的文件，仅凭文件存在无法判断这一次是否成功。
+
+## 从预设响应换到本地服务
+
+测试验证了文件名和内容，却没有建立过网络连接。要让两个请求在等待网络时互不耽搁，这次选用 `http.Client.Reactor`。它可以同时跟踪多个连接，哪个连接有了数据，就先处理哪个。
 
 ```rust
 pub fn main() -> u8 fails { std.sys.IoError } {
@@ -150,48 +121,29 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 }
 ```
 
-### 为什么这样写
+和第 05 章相比，外层的 `provide` 里多了 `std.tasks.PoolTasks`。`Reactor` 依赖任务调度服务，`PoolTasks` 让这些任务共用一组工作线程。请求数上限仍由 `execute_all` 的第二个参数决定，设成 2 并不要求另开两个线程。
 
-1. **为什么要用 `PoolTasks` 和 `http.Client.Reactor`**：我们在[第 05 章](../05-client/)发单次请求时用的是 `ClientFetch`；而并发批量请求 `execute_all` 需要由异步任务池 `std.tasks.PoolTasks` 配合事件驱动客户端 `http.Client.Reactor(config)` 来调度并发在途连接。和第 05 章一样，`config` 打开了 `allow_http: true` 与 `allow_private_ips: true`，以允许访问本机 `http://127.0.0.1:18766`。
-2. **用 `-> u8` 返回准确的进程退出码**：和[第 04 章](../04-todo/)一样，`main` 返回的 `u8` 就是命令行的退出码——只有 `saved == 2` 两本全部落盘才返回 `0`，只下到一本或一本都没下到都返回 `1`，方便外层脚本判断整体是否成功。
+`Host` 和 `DnsLookup` 仍然负责系统服务和域名查询。这里允许明文 HTTP 和本地地址，是因为我们要访问 `http://127.0.0.1:18766`。
 
-### 怎么验证
+`download` 只声明需要 `http.Client` 和文件系统，所以换用真实客户端时，给文件命名和检查状态的代码都可以原样保留。第 09 章将用自己的接口来实现这种替换。
 
-先检查编译：
+两本都写入时，程序打印 `saved 2/2`，返回 0。只写出第二本时，打印 `saved 1/2`，返回 1。调用脚本据此知道还需要重试，已经下载好的内容也能继续使用。
 
-```sh
-blood check
-```
+## 动手练习
 
-接着在终端 A 启动[第 06 章的参考答案服务](../06-api/solution/)，再到终端 B 运行本章下载器并查看输出文件：
+从仓库根目录进入[练习包](starter/)，只改 [main.blood](starter/main.blood)。首次运行需要有 [http 依赖](starter/package.lock)的缓存或能联网获取它。
 
 ```sh
-# 终端 A
-cd 06-api/solution
-blood run
-```
-
-```sh
-# 终端 B
 cd 08-download/starter
-blood run
-cat book-1.json book-2.json
+blood check
+blood test --list
+blood test --tag step1
 ```
 
-预期终端 B 输出：
+初始实现返回 0，`step1` 的两条测试都会失败。它们用预设响应和内存文件系统，无须启动服务。
 
-```text
-saved 2/2
-{"id":1,"title":"Blood"}{"id":2,"title":"Java"}
-```
-
-试完后记得回终端 A 按 `Ctrl+C` 停止服务端。你也可以故意停掉服务端后再跑一次 `blood run` 试试：程序会输出 `saved 0/2`，且 `echo $?` 为 `1`。
-
----
-
-## 最终验收
-
-在 `08-download/starter` 目录下跑完四项门禁检查：
+1. 在 `TODO(Step 1)` 实现 `download`。核对两本都成功和只有第二本成功时的文件名、正文和保存数。再次运行 `blood test --tag step1`，两条都应通过。
+2. 在 `TODO(Step 2)` 补全 `main`。两条测试都直接调用 `download`，所以入口还要用真实服务验证。
 
 ```sh
 blood test
@@ -200,49 +152,31 @@ blood lint main.blood
 blood build
 ```
 
-全部通过后，对比一下你的代码和参考答案：
+从仓库根目录另起第 06 章的服务，保持它运行。
 
 ```sh
-diff -u main.blood ../solution/main.blood
+(cd 06-api/solution && blood run)
 ```
 
----
+在 `08-download/starter` 运行下载器。它会覆盖同名文件。
 
-## Java / Rust 对照
-
-把“同时发起两个请求并分别处理各自的成功与失败”放在三种语言里对照看看：
-
-```java
-// Java (CompletableFuture)
-var first = client.sendAsync(req1, HttpResponse.BodyHandlers.ofByteArray());
-var second = client.sendAsync(req2, HttpResponse.BodyHandlers.ofByteArray());
-CompletableFuture.allOf(first, second).join();
+```sh
+./lesson08
+echo $?
+cat book-1.json && echo
+cat book-2.json && echo
 ```
 
-```rust
-// Rust (futures::future::join_all / reqwest)
-let results = join_all(requests.into_iter().map(|r| client.execute(r))).await;
-for (i, res) in results.into_iter().enumerate() {
-    if let Ok(resp) = res {
-        if resp.status().is_success() { /* write file */ }
-    }
-}
-```
+前两行输出应为 `saved 2/2` 和 `0`，两个文件的内容应和章首一致。[参考实现](solution/main.blood)只保留了部分失败的测试，没有分步标签。运行 `diff -u main.blood ../solution/main.blood` 时，主要对照两个函数。
 
-- **部分失败处理**：Java 的 `CompletableFuture.allOf(...).join()` 只要其中任何一个 Future 异常结束就会直接抛出异常，想容忍单条失败得自己分别 `.handle(...)` 包装；Rust 的 `join_all` 和 Blood 的 `execute_all` 都为每个请求保留了独立的 `Result`，且严格按请求提交顺序返回，写“能救几本救几本”的批量下载逻辑非常直接。
+### 如果目录里没有第三本书
 
----
+把请求范围改为 `1..=3`，并把显示的总数和判断全部成功的条件一起改成 3。保留并发上限 2，仍然请求同一个服务。重新构建后运行，第三个请求会收到 404。前两个文件都应写好，程序打印 `saved 2/3`，退出码为 1。
 
-## 课后挑战
+### 两个并发请求一定更快吗？
 
-试着在 `starter/main.blood` 上完成下面几个扩展练习：
+分别用上限 1 和 2 构建下载器，用 `time ./lesson08` 计时。在本机下载两份很短的 JSON，进程启动和文件写入就可能掩盖请求耗时的差别。[第 16 章](../16-io-concurrency/)会在服务端加入可控的延迟，单独观察请求的等待时间。
 
-1. **体验并发上限**：把 `execute_all(..., 2)` 的并发上限改成 `1`，再改回 `2`。先用 `blood build` 编译成可执行文件，启动 `06-api` 服务后用 `time ./lesson08` 各自跑几次对比一下内容和耗时（本机回环响应太快，未必看得出明显提速，如实记录观察结果即可）。
-2. **多请求一本不存在的书**：把循环范围改成 `1..=3`，[第 06 章的服务端](../06-api/)保持只有 2 本书不动，同时更新成功计数输出（`saved $saved/3`）和退出码判断（`if saved == 3 { 0 } else { 1 }`）。
-   - **自测**：启动服务端后运行应输出 `saved 2/3`、退出码为 `1`，且不会写出 `book-3.json`；再在 `main.blood` 里用 `Stub` 为这个 3 本缺 1 本的场景补一条测试并跑通 `blood test`。
+如果希望一本书下载完就开始写盘，`execute_all` 返回整批结果的时机就太晚了。[第 17 章](../17-channel/)让下载任务把数据逐份交给写入任务。两者之间的通道能暂存多少份数据，决定了写盘慢下来时下载还能继续多久。
 
-### 进阶练习 · 用 Channel 交接下载结果
-
-运行 `blood guide concurrency` 读一下 Channels 小节，试着把“写文件”的工作拆给另一个独立任务：下载方把书号和拥有所有权的 `Vec<u8>` 塞进 `std.sync.Channel`，写入方收到后按书号保存。动手前不妨先思考一下：为什么这里不能只传借用视图 `response.bytes()`，而必须传 `Vec<u8>`？
-
-- **自测**：用 `Stub` 模拟第 2 本返回 `200`、第 1 本返回 `503`，确认最终只写出 `book-2.json`，而且所有消息发完关闭通道后，写入方能干脆退出，不会一直阻塞等待下一条。
+[上一章 · 用 SQLite 保存书名](../07-sqlite/) · [目录](../README.md#章节目录) · [下一章 · 给同一本书换运费](../09-injection/)

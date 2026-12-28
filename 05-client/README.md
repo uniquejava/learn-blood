@@ -1,73 +1,27 @@
 # 05 · 用 HTTP 读取一本书
 
-[目录](../README.md#章节目录) · [上一章](../04-todo/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../06-api/)
+[目录](../README.md#章节目录) · [上一章 · 命令行待办清单](../04-todo/) · [动手练习](#动手练习) · [下一章 · 提供图书 API](../06-api/)
 
-从这一章开始，我们正式在包清单里引入外部依赖包。这一章的任务是写一个极简的 HTTP 客户端，去拉取一本书的 JSON 并解码成结构体；为了让你不启动服务端也能顺利开发和测试，默认运行会使用本地测试桩（`Stub`），加上 `live` 参数后则能直连[第 06 章](../06-api/)的真实服务。
+我们来写一个按编号查询图书的 HTTP 客户端。查询 1 号书时，客户端发出 `GET /books/1`，从响应正文 `{"id":1,"title":"Blood"}` 中取出编号和书名，打印在同一行。
 
-## 先看成品效果
-
-不带参数运行 `blood run` 时，程序通过内置的 `http.Client.Stub` 模拟返回书号为 `1` 的图书；加上 `-- live` 参数并配合运行中的第 06 章书架服务，则会发起真实 HTTP 请求：
-
-```sh
-blood run
-# 输出：#1 Blood
-
-blood run -- live
-# 连上本地 06-api 服务后，同样输出：#1 Blood
+```text
+#1 Blood
 ```
 
-想提前看成品运行效果，可以进到 `solution/` 跑一遍：
+现在图书服务还没写好。我们先在内存里登记一条规则，收到 `GET /books/1` 就返回 200 和上面的 JSON。这种按预设规则回答请求的实现叫作测试桩。等[第 06 章的图书服务](../06-api/)启动后，传入 `live`，同一个客户端就会向实际的服务发请求。
 
-```sh
-cd 05-client/solution
-blood run
+## 收到响应，接着做什么？
+
+第 03 章把一份 JSON 配置读成结构体。图书服务的响应正文也是 JSON，可以用同样的办法解码成 `Book`。
+
+```rust
+@derive(std.Json)
+priv struct Book { id: u64, title: str }
 ```
 
-看完效果后回到 `05-client/`，我们从 `starter/` 起步，分 2 步完成客户端。
+正常查询返回 `200 OK`。如果请求了不存在的 9 号书，服务端会返回 `404`。假设这次响应的正文恰好是 `{"id":9,"title":"Missing"}`。`id` 和 `title` 都符合 `Book` 的字段类型，单看正文就能解出一本书，终端会误打出 `#9 Missing`。
 
----
-
-## 准备工作：进入 `starter/` 确认起点
-
-打开 [starter/](starter/) 目录，里面有三个文件：
-
-- [starter/package.blood](starter/package.blood)：包清单，声明了外部依赖 `http`（`source: .Blood`）以及运行所需的系统能力授权 `grants`。
-- [starter/package.lock](starter/package.lock)：依赖锁文件，固定外部包的精确版本，保证每次构建环境一致。
-- [starter/main.blood](starter/main.blood)：源码骨架，**已经提前保留好了结构体定义**：
-  ```rust
-  @derive(std.Json)
-  priv struct Book { id: u64, title: str }
-  ```
-  > 我们在[第 03 章](../03-config/)学过 `@derive(std.Json)`：加上它以后，编译器会自动为 `Book` 生成 JSON 编解码逻辑，这样 HTTP 响应就能直接 `.json<Book>()` 解码。
-
-> **关于联网拉取依赖的说明**：第 05 至 08 章用到了外部包（本章是 `http`）。首次执行 `blood check` / `blood test` / `blood run` 时需要联网从 GitHub 拉取并缓存依赖；缓存到本地之后，就可以离线运行了。
-
-先进入 `starter/` 验证起步状态：
-
-```sh
-cd 05-client/starter
-blood check
-blood test --list
-```
-
-你会看到 `ok: check`，以及列出的 2 条 `@tag("step1")` 测试：
-
-- `decodes the response`
-- `rejects a non-success status even with valid JSON`
-
-> **动手前先跑一次 `blood test --tag step1` 看到红灯是正常的，写完代码再跑变绿才算过关**！卡壳时随时可以对照 [solution/main.blood](solution/main.blood)。
-
----
-
-## Step 1：实现 `fetch`——发请求、验状态码、解 JSON
-
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 1)` 注释的 `fetch` 函数。
-
-### 写什么
-
-把 `fetch` 补全成下面这样：
+用 Java 的 `HttpClient.send` 也会遇到这件事，拿到响应后要先检查 `statusCode()`，再把正文交给 Jackson。Blood 的 `http` 包把发请求、检查状态和解码正文分成了三次调用。这里约定图书服务在本机的 18766 端口提供查询。
 
 ```rust
 priv fn fetch(id: u64) -> Book needs { http.Client } fails { http.ClientError } {
@@ -77,43 +31,34 @@ priv fn fetch(id: u64) -> Book needs { http.Client } fails { http.ClientError } 
 }
 ```
 
-### 为什么这样写
+`fetch(1)` 先把书号填进 URL，构造一份 GET 请求，设定 5 秒的总超时。下一行把请求交给 `needs { http.Client }` 声明的客户端服务执行。三个 `?` 依次检查三种结果，任何一步失败都会把 `http.ClientError` 交给调用方。
 
-1. **三道 `?` 构成的请求流水线**：字符串 `"http://127.0.0.1:18766/books/$id"` 会把传入的 `id` 自动插值进去，并设置 5000 毫秒的总超时时间。最后一行从左到右一气呵成，三个 `?` 各自守一道关：
-
-| 这一步调用 | 顺畅时拿到什么 | 什么时候会失败并立刻中断 |
+| 调用 | 成功后得到什么 | 何时结束 `fetch` |
 |---|---|---|
-| `http.Client.execute(req)?` | 完整的 HTTP 响应 | 网络连接失败、DNS 失败或超时 |
-| `.filter_status_ok()?` | 状态码为 2xx 的成功响应 | 服务端返回 `404`、`500` 等非成功状态 |
-| `.json<Book>()?` | 解码好的 `Book` 结构体 | 状态码是 `200`，但正文不是合法的 `Book` JSON |
+| `http.Client.execute(req)?` | HTTP 响应 | 请求无法完成，例如连接被拒绝或超时 |
+| `.filter_status_ok()?` | 状态为 200 至 299 的原响应 | 收到 `404` 等其他状态 |
+| `.json<Book>()?` | 解码后的 `Book` | 正文无法按 `Book` 解码 |
 
-2. **为什么绝对不能省略 `filter_status_ok()`**：很多 HTTP 客户端库在收到 `404` 时并不会报错，只是老老实实把响应交给你。如果服务端返回 `404` 且响应体恰好是一段结构合法的 JSON（比如 `{"id":9,"title":"Missing"}`），直接调用 `.json<Book>()` 照样能解出一本书！加上 `.filter_status_ok()?` 就能先把非 2xx 状态全部拦成 `http.ClientError`。
-3. **测试是如何零网络验证这两点的**：看看 `starter/main.blood` 里的两条 `step1` 测试，它们用 `provide { http.Client.Stub(.empty()) } { ... }`（`provide` 会在代码块内为 `needs { http.Client }` 注入指定的实现，详细设计会在[第 09 章](../09-injection/)展开），再用 `http.ClientStubCtrl.on_get(...)` 分别配置 `200` 和 `404` 的模拟响应。第二条测试用 `try fetch(9)` 接住失败并断言 `.is_err()`，专门守住“合法 JSON 但状态码 404 必须报错”的底线。
+对刚才的 `404`，第一个调用成功拿到响应，第二个调用返回错误，第三个不会执行。`.json<Book>()` 只负责解码。把状态校验留在它前面，即使服务端返回的错误正文碰巧符合书的结构，客户端也能拒绝这次查询。
 
-### 怎么验证
+## 给客户端一份指定的响应
 
-在 `05-client/starter` 目录下运行第 1 步测试：
+为了重现这个反例，可以用 `provide` 为 `fetch` 选用 `http.Client.Stub`。这个实现从注册过的响应中取数据。括号里的 `.empty()` 从空响应表开始，`on_get` 为指定的 GET 路径登记状态码和正文。
 
-```sh
-blood test --tag step1
+```rust
+test "rejects a non-success status even with valid JSON" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/books/9", 404, r#"{"id":9,"title":"Missing"}"#)
+        assert (try fetch(9)).is_err()
+    }
+}
 ```
 
-预期 2 条测试全部通过（`passed=2 failed=0`）。
+这里用 `try` 把失败留给 `.is_err()` 检查。临时删掉 `.filter_status_ok()?`，查询存在图书的测试仍会通过，只有这一条会失败。对照第 06 章的真实服务，它用 `{"title":"Not Found","status":404}` 作为错误正文。直接拿那份正文做同样的断言，缺少 `id` 也能让解码失败，便看不出有没有检查状态码。测试桩让我们给同一个状态码挑一份更能区分两种实现的正文。
 
-> **常见小坑**
-> - 如果你手滑删掉了 `.filter_status_ok()?`，第一条测试依然会过，但第二条测试 `rejects a non-success status even with valid JSON` 会立刻亮红灯，告诉你 `404` 居然被当成成功了。
+## 把测试桩换成实际连接
 
----
-
-## Step 2：实现 `main`——在测试桩 `Stub` 与真实网络 `live` 之间切换
-
-### 改哪里
-
-继续编辑 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 2)` 注释的 `main` 函数。
-
-### 写什么
-
-把 `main` 补全为：
+测试桩和真实客户端都能执行同一个请求。让 `main` 根据命令行参数选择 `http.Client` 的实现，`fetch(1)` 就可以原样保留。
 
 ```rust
 pub fn main() fails { http.ClientError, std.sys.IoError } {
@@ -132,53 +77,36 @@ pub fn main() fails { http.ClientError, std.sys.IoError } {
 }
 ```
 
-### 为什么这样写
+`Env.arg(0)` 取得程序的第一个参数。只有值为 `.Some("live")` 时，`main` 才提供真实客户端 `http.ClientFetch(config)` 和它依赖的域名解析实现 `http.DnsLookup`。这里直接用 IP 地址访问，仍然要提供 `DnsLookup`，因为 `ClientFetch` 声明了这项依赖。
 
-1. **同一份 `fetch(1)`，两种运行模式**：`fetch` 签名只声明了自己需要 `http.Client`，至于跑起来用测试桩还是真实 TCP/HTTP 客户端，全靠 `main` 外层的 `provide` 决定——切换模式时 `fetch` 一行代码都不用改。
-2. **解析 `std.sys.Env.arg(0)`**：我们在[第 04 章](../04-todo/)学过，`std.sys.Env.arg(0)` 取的是 `blood run --` 后面的第一个业务参数（不是程序路径），返回值类型是 `Option<str>`。这里用 `== .Some("live")` 判断用户有没有传入 `live`。
-3. **为什么要配 `ClientFetchConfig`**：Blood 的真实 HTTP 客户端默认走更安全的策略（限制明文 HTTP 和内网私有 IP）。因为本地示例服务监听在明文的 `http://127.0.0.1:18766`，所以需要显式打开 `allow_http: true` 和 `allow_private_ips: true`，并同时提供 `http.DnsLookup` 和 `http.ClientFetch(config)`。
-4. **`main` 签名为什么没有写 `needs { ... }`**：因为 `main` 函数体最外层已经通过 `provide { std.sys.Host }` 把宿主提供的环境变量、标准输入输出和网络能力都接进来了，对外不再有未满足的 `needs`。
+前几章的 `main` 都用 `needs` 向调用环境索取服务。这次 `main` 自己在最外层用 `provide { std.sys.Host }` 接入操作系统，由它提供读参数、写终端和建立连接所需的服务，所以签名里只剩下 `fails`。
 
-### 怎么验证
+`ClientFetch` 默认拒绝明文 HTTP 和非公开地址。本例访问的是固定的环回地址 `http://127.0.0.1:18766`，所以这里显式打开两项设置。默认走测试桩时，客户端只在响应表里查 `/books/1`。两种模式成功时都能得到开头的 `#1 Blood`。桩测试覆盖的是请求路径、状态检查和正文解码。想确认本机真的有服务监听、路由也能工作，要用 `live` 跑一遍。
 
-先检查编译并运行默认的本地桩模式：
+## 动手练习
 
-```sh
-blood check
-blood run
-```
-
-预期终端输出：
-
-```text
-#1 Blood
-```
-
-如果想验证真实联网模式（`-- live`），可以另开一个终端启动第 06 章的参考答案服务，再回来联调：
+用 Blood 0.0.25，从仓库根目录进入 [05-client/starter](starter/)。本章首次引入外部包。[package.blood](starter/package.blood) 用 `source: .Blood` 指明 `http` 来自 Blood 发布的源码，`caps` 和 `grants` 分别授权直接依赖和间接依赖使用所需的宿主能力。[package.lock](starter/package.lock) 锁定了依赖内容。本机尚无缓存时需要联网获取依赖。缓存齐全后可以离线运行默认的桩模式和测试。
 
 ```sh
-# 终端 A：启动图书 API 服务
-cd 06-api/solution
-blood run
-```
-
-```sh
-# 终端 B：切回 05-client/starter 用真实请求拉取第 1 本书
 cd 05-client/starter
+blood pkg fetch
+blood check
+blood test --list
+blood test --tag step1
+```
+
+静态检查应通过。两条 `step1` 测试都会失败，因为 `fetch` 还只返回占位的图书。两个待完成的函数都在 [main.blood](starter/main.blood)。
+
+1. 在 `TODO(Step 1)` 实现 `fetch`。用书号构造 GET 请求并设置总超时。状态检查放在解码之前。运行 `blood test --tag step1`，预期两条通过。
+2. 在 `TODO(Step 2)` 实现 `main`，默认给 1 号书注册桩响应。传入 `live` 才启用真实连接。运行 `blood check` 和 `blood run`，确认终端打印 `#1 Blood`。这一步没有单独的测试标签。
+
+要验证 `live`，在另一个终端进入 [06-api/solution](../06-api/solution/)，用 `blood run` 启动服务。服务运行期间，从 `05-client/starter` 执行下面的命令。客户端应同样打印 `#1 Blood`。
+
+```sh
 blood run -- live
 ```
 
-终端 B 同样会打印 `#1 Blood`；试完后可以在终端 A 按 `Ctrl+C` 停掉服务（或者留着它给第 08 章继续用）。
-
-> **常见小坑**
-> - 运行实时模式时，命令行一定要写成 `blood run -- live`（中间必须有 `--`），否则 `live` 会被 `blood` CLI 当作自己的参数而不是传给你的程序。
-> - 如果没启动 `06-api` 服务就直接跑 `blood run -- live`，连接 `127.0.0.1:18766` 会拒绝连接并打印 `http.ClientError`，这是正常的网络报错。
-
----
-
-## 最终验收
-
-在 `05-client/starter` 目录下跑完四项门禁检查：
+在练习包里完成整体验收。
 
 ```sh
 blood test
@@ -187,47 +115,11 @@ blood lint main.blood
 blood build
 ```
 
-全部通过后，对比一下你的实现和参考答案：
+预期 2 条测试通过，静态检查、lint 和构建均成功。用 `diff -u main.blood ../solution/main.blood` 对照[参考实现](solution/main.blood)时，可以保留练习包的测试标签。
 
-```sh
-diff -u main.blood ../solution/main.blood
-```
+### 再验证两种输入
 
----
+- 让桩给 `/books/1` 返回状态 `200`、正文 `"not-json"`，断言 `(try fetch(1)).is_err()`。这次状态检查应通过，失败发生在 JSON 解码。
+- 从 `Env.arg(1)` 读可选的书号，缺少参数或无法转成整数时仍查 1 号书。给测试桩补上 `/books/2` 的正常响应，让桩模式也支持查询 2 号书。接上第 06 章服务后，`blood run -- live 2` 应显示 `#2 Java`，默认运行仍显示 `#1 Blood`。
 
-## Java / Rust 对照
-
-把“带超时发送 GET、校验 2xx 并反序列化 JSON”放在三种语言里对照一下：
-
-```java
-// Java (java.net.http.HttpClient + Jackson)
-var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:18766/books/" + id))
-    .timeout(Duration.ofSeconds(5)).GET().build();
-var res = client.send(req, HttpResponse.BodyHandlers.ofString());
-if (res.statusCode() / 100 != 2) throw new IOException("HTTP " + res.statusCode());
-Book book = mapper.readValue(res.body(), Book.class);
-```
-
-```rust
-// Rust (reqwest blocking)
-let book: Book = client
-    .get(format!("http://127.0.0.1:18766/books/{id}"))
-    .timeout(Duration::from_secs(5))
-    .send()?
-    .error_for_status()?
-    .json()?;
-```
-
-- **状态码校验**：Java 需要手动判断 `res.statusCode() / 100 != 2`；Rust 的 `.error_for_status()?` 和 Blood 的 `.filter_status_ok()?` 思路几乎一模一样，都是把非 2xx 响应转成错误，避免下游 JSON 解析器把错误页面或错误 JSON 当成正常数据。
-- **测试替换**：Java 和 Rust 往往需要把 `HttpClient` 作为参数传进 `fetch`，或者在单元测试里起一个本地 mock HTTP server；Blood 直接在 `provide { http.Client.Stub(.empty()) }` 里切换实现，`fetch` 函数保持极简签名即可。
-
----
-
-## 课后挑战
-
-试着在 `starter/main.blood` 上继续挑战下面两个小任务：
-
-1. **测一测坏掉的 JSON**：新增一条 `Stub` 测试，让 `/books/1` 返回状态码 `200`，但响应体写成 `"not-json"`，断言 `(try fetch(1)).is_err()` 为真。
-   - **自测**：运行 `blood test`，确认新增测试通过。
-2. **支持命令行指定书号**：改造 `main`，读取第二个参数 `std.sys.Env.arg(1)` 并用 `std.num.parse_u64(...)` 转成书号（没传或解析失败时用 `?? 1` 默认查第 `1` 本书），把书号同时传给 `fetch(id)` 和本地桩测试路径。
-   - **自测**：启动 [06-api/solution](../06-api/solution/) 服务后，运行 `blood run -- live 2`，确认终端输出 `#2 Java`；直接运行 `blood run` 依然输出 `#1 Blood`。
+[上一章 · 命令行待办清单](../04-todo/) · [目录](../README.md#章节目录) · [下一章 · 提供图书 API](../06-api/)

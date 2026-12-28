@@ -1,62 +1,34 @@
 # 02 · 学生成绩
 
-[目录](../README.md#章节目录) · [上一章](../01-guess/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../03-config/)
+[目录](../README.md#章节目录) · [上一章](../01-guess/) · [动手练习](#动手练习) · [下一章](../03-config/)
 
-这一章我们用一份简单的学生成绩单，带你上手 Blood 最常用的两个集合：`Vec`（动态列表）和 `Map`（键值对字典），同时用 `Option` 把“考了 0 分”和“根本没参加考试”清清楚楚地区分开。
-
-## 先看成品效果
-
-程序会先整理一份包含“小林（85 分）”和“小夏（90 分）”的成绩单，算出全班整数平均分并按姓名建好索引，然后打印出平均分和指定同学的成绩：
+小林考了 85 分，小夏考了 90 分。我们把两条成绩录入程序，先算出平均分，再按姓名查小夏的分数。
 
 ```text
 平均分（取整） 87
 小夏 90
 ```
 
-想先看最终跑起来的样子？可以在 `solution/` 里直接运行一遍：
+## 先算全班平均分
 
-```sh
-cd 02-grades/solution
-blood run
+一条成绩由姓名和分数组成。在 Java 里，可以把这条记录声明为 `record Student(String name, long score)`。在 Blood 里用 `struct` 声明这两个字段，再用 `Student { ... }` 构造每条记录。字段的名字直接写在值旁边。
+
+```rust
+priv struct Student { name: str, score: u64 }
 ```
 
-看完效果后回到 `02-grades/`，我们从 `starter/` 出发，分 3 步亲手把程序补全。
-
----
-
-## 准备工作：进入 `starter/` 确认起点
-
-打开 [starter/](starter/) 目录，里面已经准备好了两个文件：
-
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson02`、入口 `lesson02.main` 和工具链版本 `0.0.25`。
-- [starter/main.blood](starter/main.blood)：源码骨架，已经定义好 `priv struct Student { name: str, score: u64 }`，并为 `average`、`index_scores` 和 `main` 留好了 `TODO(Step N)` 占位与分步测试。
-
-先进入 `starter/` 检查初始环境并列出所有测试：
-
-```sh
-cd 02-grades/starter
-blood check
-blood test --list
+```rust
+let classroom: Vec<Student> = [
+    Student { name: "小林", score: 85 },
+    Student { name: "小夏", score: 90 },
+]
 ```
 
-你会看到 `ok: check`，以及列出的 4 条测试：
+`Vec<Student>` 是可以增长的列表，大致相当于 Java 的 `ArrayList<Student>`。Blood 的方括号字面量可以构造定长数组，也可以构造 `Vec`。这里由左侧的类型标注选定 `Vec<Student>`。
 
-- `@tag("step1")`：`empty classroom has no average`、`average divides total by student count`
-- `@tag("step2")`：`zero is a grade, missing is not`、`later student with same name overwrites earlier score`
+只要表里有成绩，把分数累加后除以人数就够了。两条记录的总分是 175，两个 `u64` 相除舍掉余数，结果为 87。
 
-> **动手前先跑一次 `blood test --tag step1` 看到红灯是正常的，写完代码再跑变绿才算过关**！如果中途卡壳，随时可以对照 [solution/main.blood](solution/main.blood)。
-
----
-
-## Step 1：实现 `average`——安全计算全班平均分
-
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 1)` 注释的 `average` 函数。
-
-### 写什么
-
-把 `average` 补全成下面这样：
+假如成绩还没录入，人数是 0，照算就会除零。返回 0 也说不清楚，因为全班都考 0 分时，平均分确实是 0。上一章把无法解析的数字暂记为 0，利用的是猜测范围从 1 开始。成绩表里，0 已经有了含义。用 `Option<u64>` 就能把「没有平均分」和「平均分为 0」分开。
 
 ```rust
 priv fn average(classroom: Vec<Student>) -> Option<u64> {
@@ -67,38 +39,24 @@ priv fn average(classroom: Vec<Student>) -> Option<u64> {
 }
 ```
 
-### 为什么这样写
+空表返回 `.None`，两个零分返回 `.Some(0)`，开头那张表返回 `.Some(87)`。`let` 声明的局部变量可以重新赋值，所以循环里可以累加 `total`。
 
-1. **为什么返回值是 `Option<u64>` 而不是 `u64`**：在[第 01 章](../01-guess/)我们见过 `Option<T>`——它用来显式表达“要么有值（`.Some(...)`），要么空缺（`.None`）”。一个空班级根本谈不上“平均分”，如果硬返回 `0`，调用方就分不清是“大家全考了 0 分”还是“班里根本没人”。用 `classroom.is_empty()` 提前返回 `.None`，既符合业务语义，也顺便躲开了除以 `0` 的运行时崩溃。
-2. **用 `for ... in` 遍历集合**：`for student in classroom` 会按录入顺序依次取出每位 `Student`，把 `student.score` 累加到 `total` 里。注意 `let total: u64 = 0` 标明了无符号 64 位整数类型，和 `student.score` 以及 `classroom.len()` 的类型一致。
-3. **整数除法会自动截断小数**：比如小林 `85` 分加上小夏 `90` 分，总分 `total` 是 `175`。在 Blood 里两个 `u64` 相除不会变成小数，而是直接舍去小数部分，`175 / 2` 得到 `87`。
-4. **函数末尾没有分号**：最后一行 `.Some(total / classroom.len())` 是整个函数的返回值表达式，不加分号也不写 `return`。
+算完平均分，还要拿同一张表去查小夏的成绩。这里的 `classroom: Vec<Student>` 默认让函数只读借用列表。`average` 在调用期间能遍历它，调用结束后，原列表仍由调用方使用。
 
-### 怎么验证
+## 从顺序查找到按姓名建索引
 
-在 `02-grades/starter` 目录下运行第 1 步测试：
+如果只查一次小夏的成绩，遍历名单，返回第一条匹配记录的分数就够了。这里的 `==` 直接比较两个 `str` 的内容，相当于 Java 字符串的 `equals`。
 
-```sh
-blood test --tag step1
+```rust
+priv fn find_score(classroom: Vec<Student>, name: str) -> Option<u64> {
+    for student in classroom {
+        if student.name == name { return .Some(student.score) }
+    }
+    .None
+}
 ```
 
-预期会看到 2 条测试全部通过（`passed=2 failed=0`），分别覆盖空班级返回 `.None` 以及非空班级的整数取整平均分。
-
-> **常见小坑**
-> - 如果忘记写 `if classroom.is_empty() { return .None }`，测试 `empty classroom has no average` 会因为 `0 / 0` 触发除零错误而失败。
-> - 如果在最后一行 `.Some(...)` 后面多加了一个 `;`，编译器会提示返回值类型不匹配（期望 `Option<u64>`，实际得到 `()`）。
-
----
-
-## Step 2：实现 `index_scores`——用 `Map` 区分 0 分与缺考
-
-### 改哪里
-
-继续编辑 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 2)` 注释的 `index_scores` 函数。
-
-### 写什么
-
-把 `index_scores` 补全如下：
+这份名单只有两个人。如果程序会反复按姓名查分，每次从头找就要反复比较同一批姓名。可以提前遍历一遍，用 `Map<str, u64>` 建一份索引，查询时直接传姓名。代价是索引也要占空间，每次改动成绩表时还得让索引跟着更新。
 
 ```rust
 priv fn index_scores(classroom: Vec<Student>) -> Map<str, u64> {
@@ -110,43 +68,36 @@ priv fn index_scores(classroom: Vec<Student>) -> Map<str, u64> {
 }
 ```
 
-### 为什么这样写
+`Map.new()` 构造空表。这一行由左侧类型指定键是 `str`，值是 `u64`。调用 `scores.insert(...)` 时，编译器会把 `scores` 可变地借给方法。上一章把缓冲区传给普通函数，需要在参数前写 `mut`。用点号调用方法时，接收者的这次借用由编译器处理。
 
-1. **为什么建索引要用 `Map<str, u64>`**：在 `Vec<Student>` 里按名字找人，得从头挨个翻；放进 `Map<str, u64>` 后，就能通过姓名直接查出分数。
-2. **为什么要写 `student.name.clone()`**：在 Blood 里，把字符串直接塞进 `Map` 会转走它的所有权（详细规则会在[第 11 章](../11-ownership/)展开）。这里用 `.clone()` 复制一份姓名交给 `Map` 保管，这样传入的 `classroom` 不会在建索引时被拆散，后面还能继续用来算平均分。
-3. **同名覆盖与 0 分区分**：
-   - 当名单里先后出现两个同名的学生时，`scores.insert(...)` 会用后插入的分数覆盖前一个，但原名单 `classroom` 依然保留着所有人；
-   - 查询时调用 `scores.get_cloned("A")` 会返回 `Option<u64>`：考了 `0` 分得到 `.Some(0)`，名单里压根没有的 `"C"` 则得到 `.None`。
-   - 还记得[第 01 章](../01-guess/)学过的 `??` 运算符吗（当左边是 `.None` 或出错时，用右边的值兜底）？在这里可**千万别**图省事写 `scores.get_cloned(name) ?? 0`，否则缺考同学也会被平白算成 0 分！
+Java 的 `map.put(student.name(), student.score())` 可以把同一个 `String` 对象的引用交给 Map。Blood 的 `insert` 会取得键的所有权，而 `index_scores` 只读借用了原名单，不能把里面的姓名移走。`student.name.clone()` 给索引一份独立的键，原成绩表仍然完整。分数是可以直接复制的 `u64`，所以照常传 `student.score`。[第 11 章](../11-ownership/)会接着讨论，原名单用完以后能不能省掉这次复制。
 
-### 怎么验证
+索引建好后，`scores.get_cloned("小夏")` 查到键就返回 `.Some(90)`，其中的分数是独立的值。查一个没录入的名字则返回 `.None`。如果小林考的是 0 分，查小林仍会得到 `.Some(0)`。
 
-运行第 2 步测试：
+这里也能写 `scores.get_cloned(name) ?? 0`。上一章的 `??` 在解析失败时选用默认值，这次左边是 `Option`，只有遇到 `.None` 才取默认值。一旦这样写，报表里的「查不到」和「零分」就都成了 0。
 
-```sh
-blood test --tag step2
-```
+### 两位学生同名时会查到谁
 
-预期 2 条测试全部通过：一条验证 `0` 分返回 `.Some(0)` 而未录入的姓名返回 `.None`，另一条验证同名学生后录入的分数会覆盖前者。
+把小林也改叫小夏，分数仍是先录 85，再录 90。顺序查找在第一条记录处就返回 85。建索引时，第二次 `insert` 更新同一个键，查到的是 90。原来的两条成绩都还在 `Vec` 中，平均分依然是 87。
 
-> **常见小坑**
-> - 如果省略 `Map.new()` 左边的 `: Map<str, u64>` 类型标注，而后面又没有足够上下文，编译器可能无法推断出 `Map` 的键值类型；按函数返回类型写清楚最稳妥。
+| 操作 | 原名单 | 两人都叫小夏 |
+|---|---:|---:|
+| 计算平均分 | 87 | 87 |
+| 遍历名单，匹配到小夏就返回 | 90 | 85 |
+| 先建姓名索引，再查小夏 | 90 | 90 |
 
----
+只有姓名唯一时，这两个查询才会指向同一条成绩。实际的成绩系统通常会用学号这样的唯一标识做索引。这里保留姓名作为键，以便观察一张 Map 怎样处理重复插入。
 
-## Step 3：实现 `main`——串联成绩统计与输出
+## 打印查到的值
 
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 3)` 注释的 `main` 函数。
-
-### 写什么
-
-把 `main` 补全如下：
+回到开头那份不同名的成绩表。程序分别读取平均分和小夏的成绩，只有拿到值才打印相应的一行。
 
 ```rust
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let classroom: Vec<Student> = [Student { name: "小林", score: 85 }, Student { name: "小夏", score: 90 }]
+    let classroom: Vec<Student> = [
+        Student { name: "小林", score: 85 },
+        Student { name: "小夏", score: 90 },
+    ]
     let scores = index_scores(classroom)
     if average(classroom) is .Some(mean) {
         std.sys.Stdio.write_out("平均分（取整） $mean\n")?
@@ -157,36 +108,30 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 }
 ```
 
-### 为什么这样写
+`if average(classroom) is .Some(mean)` 一次完成检验和取值。结果是 `.Some(87)` 时，分支里的 `mean` 就是 87。结果是 `.None` 时，这个分支不执行。第二个 `if` 同样处理查询结果。如果删掉小夏的记录，第一行会变成「平均分（取整） 85」，第二行消失。如果把她的分数改成 0，第二行依旧会打印「小夏 0」。
 
-1. **为什么要显式写 `: Vec<Student>`**：Blood 里的 `[a, b]` 字面量既可以当定长数组，也可以当动态列表 `Vec`。在 `let classroom: Vec<Student> = [...]` 处标明类型后，编译器就知道要按 `Vec<Student>` 来构造，正好匹配 `average` 和 `index_scores` 的参数类型。
-2. **用 `if ... is .Some(...)` 解包 `Option`**：这比直接把 `.Some(87)` 打印出来更自然——只有确实算出了平均分或查到了小夏的分数，才把内部的值绑给 `mean` 或 `score` 并打印；如果班级为空或查无此人，对应的 `if` 分支就会安静跳过。
-3. **字符串插值与错误传播 `?`**：`"平均分（取整） $mean\n"` 中的 `$mean` 会把数字直接拼进字符串；行尾的 `?`（在[第 01 章](../01-guess/)也用过）表示如果标准输出发生 `std.sys.IoError`，就把它沿着 `main` 签名上的 `fails { std.sys.IoError }` 交给运行时处理。
+统计和查询到这里都只读内存。只有打印的两行用到第一章见过的 `std.sys.Stdio`，所以 `main` 才声明这个服务，并用 `?` 传播写入错误。
 
-### 怎么验证
+## 动手练习
 
-先检查编译和签名，再运行程序看实际输出：
+用 [Blood 0.0.25](../README.md#快速上手)，从仓库根目录进入[练习包](starter/)。三个待完成的函数和四条测试都在 [starter/main.blood](starter/main.blood)。
 
 ```sh
+cd 02-grades/starter
 blood check
-blood run
+blood test --list
+blood test --tag step1
 ```
 
-预期终端输出：
+初始代码能通过静态检查，列出 4 条测试。`average` 暂时始终返回 `.None`，所以最后一条命令选中的两条测试中，空成绩表那条已经通过，有成绩那条会失败。
 
-```text
-平均分（取整） 87
-小夏 90
-```
+| 位置 | 完成后的行为 | 验证 |
+|---|---|---|
+| `TODO(Step 1)` · `average` | 空表返回 `.None`，85 分和 90 分的平均值返回 `.Some(87)` | `blood test --tag step1`，2 条通过 |
+| `TODO(Step 2)` · `index_scores` | 零分查出 `.Some(0)`，未录入的姓名查出 `.None`。同名时可查到后录入的分数 | `blood test --tag step2`，2 条通过 |
+| `TODO(Step 3)` · `main` | 创建开头那两条成绩，打印「平均分（取整） 87」和「小夏 90」 | `blood run` |
 
-> **常见小坑**
-> - 如果漏掉了 `let classroom: Vec<Student>` 的类型标注，编译器会把方括号字面量推断成定长数组 `[Student; 2]`，从而在传给 `index_scores(classroom)` 时报错。
-
----
-
-## 最终验收
-
-在 `02-grades/starter` 目录下跑完四项门禁检查：
+第二组测试同时检查平均分，先完成 `average` 再跑这一组。第三步用程序输出验收，前两组测试都能在 `main` 还是空的时候通过。
 
 ```sh
 blood test
@@ -195,46 +140,14 @@ blood lint main.blood
 blood build
 ```
 
-全部通过后，可以用 `diff` 对照一下自己和参考答案的差异：
+完成后应有 4 条测试通过，其余三条命令也应成功。可用 `diff -u main.blood ../solution/main.blood` 对照[参考实现](solution/main.blood)中的三个函数。练习包包含专门验证平均分取整和同名覆盖的测试，参考包共有 2 条测试，也没有分步标签。
 
-```sh
-diff -u main.blood ../solution/main.blood
-```
+### 用学号区分同名学生
 
----
+给 `Student` 增加 `id: str`，改用学号建索引，并把原来按姓名查询的调用和断言一起改掉。从测试里的两条小夏记录出发，保留姓名和分数，分别给 85 分和 90 分的记录分配学号 `"01"`、`"02"`。写一条测试，验证能分别查出 `.Some(85)` 和 `.Some(90)`，平均分还是 `.Some(87)`。修改结构体时，也要给其他构造 `Student` 的地方补上 `id`。
 
-## Java / Rust 对照
+### 统计及格人数
 
-把建索引和按名查分数的核心逻辑放在三种语言里对照一下：
+写一个 `passing_count(classroom: Vec<Student>) -> u64`，统计成绩达到 60 分的人数。用 59、60、100 三条成绩检查门槛，预期返回 2。给它空列表，预期返回 0。平均分要用 `.None` 表示空表，但在这里，空表的及格人数有明确的值。
 
-```java
-// Java
-record Student(String name, long score) {}
-Map<String, Long> scores = new HashMap<>();
-for (Student s : classroom) scores.put(s.name(), s.score());
-Optional<Long> score = Optional.ofNullable(scores.get("小夏"));
-```
-
-```rust
-// Rust
-struct Student { name: String, score: u64 }
-let mut scores = HashMap::new();
-for s in &classroom {
-    scores.insert(s.name.clone(), s.score);
-}
-let score: Option<u64> = scores.get("小夏").copied();
-```
-
-- **区分 0 分与缺席**：Java 的 `Map.get` 在键不存在时返回 `null`，需要再用 `Optional.ofNullable` 包一层才能防止空指针；Blood 的 `get_cloned` 和 Rust 一样直接返回 `Option<u64>`，`.Some(0)` 和 `.None` 天生泾渭分明。
-- **集合可变性**：Java 调用 `scores.put(...)` 时不需要在变量声明处写 `mut`；Rust 要求写 `let mut scores`；Blood 里对 `scores.insert(...)` 这类点号方法调用会由编译器自动完成可变借用，只有把集合传给普通函数改写时才需要在调用点写 `mut`。
-
----
-
-## 课后挑战
-
-做完主流程后，试着直接在 `starter/main.blood` 上完成下面两个小练习：
-
-1. **统计及格人数**：写一个 `priv fn passing_count(classroom: Vec<Student>) -> u64`，统计分数 `>= 60` 的人数。
-   - **自测**：在 `starter/main.blood` 末尾新增一条测试，传入分数 `59`、`60`、`100` 时断言返回 `2`，传入空列表 `[]` 时断言返回 `0`，然后运行 `blood test`。
-2. **用学号建索引**：给 `Student` 增加一个 `id: str`（或 `u64`）字段，写一个按学号作为键的索引函数 `index_by_id`。创建两个同名（比如都叫 `"小夏"`）但学号不同的学生，分数分别为 `70` 和 `95`。
-   - **自测**：写一条测试验证两个学号能分别查出 `.Some(70)` 和 `.Some(95)`，同时 `average` 算出的全班平均分依然是 `.Some(82)`，运行 `blood test` 验收。
+[上一章 · 猜数字](../01-guess/) · [目录](../README.md#章节目录) · [下一章 · 读写 JSON 配置](../03-config/)

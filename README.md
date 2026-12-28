@@ -1,152 +1,138 @@
 # Learn Blood
 
-通过 21 个循序渐进的实战项目系统掌握 Blood：从命令行与数据基础起步，逐步构建 HTTP 服务、SQLite 存储与并发下载，深入依赖注入、错误处理、所有权、闭包、迭代器与原生线程，再攻克任务池、I/O 并发、有界背压通道、共享互斥与超时取消，亲手拼装出一座本地图书订购服务，最后再用属性测试与有限状态模型检查给代码上双保险。
+这本书面向熟悉 Java、初次接触 Blood 的程序员。全书共 21 章，每章围绕一个程序展开。各章的程序可以独立编译和测试，也可以配合使用。例如，第 05 章的客户端能直接访问第 06 章的图书服务。
 
-每一章都包含一份实战手册（`README.md`）和两个独立 Blood 包：**`starter/`**（带 `TODO(Step N)` 与分步测试的练习起点）和 **`solution/`**（完整参考答案）。第 11、14、15、17、18 章另附编译器报错实验 `./lab.sh`，第 11–19 章附跨语言对照 `./compare/run.sh`（Java / Rust，第 13 章另含 JS，第 16–19 章另含 Go）。
+按顺序阅读，可以从[猜数字](01-guess/)开始。如果想先看看用 Blood 写程序和用 Java 有哪些不同，建议先读[依赖注入](09-injection/)、[错误处理](10-option-result/)和[所有权](11-ownership/)这三章。
 
-[快速上手](#快速上手) · [章节目录](#章节目录) · [联动演示](#联动演示) · [常用命令](#常用命令) · [进阶加练 ↗](ROADMAP.md)
-
----
-
-## 快速上手
-
-开始前请安装 [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) 和 Clang 16+。若终端提示找不到 `blood`，请将安装目录（常见为 `~/.blood/bin` 或 `~/.local/blood`）加入 `PATH`。
-
-1. **克隆仓库，先体验第 1 章成品（`solution/`）**
-
-   第 1 章是猜 **1–16** 之间的整数。运行后可以试着输入越界的 `17`、非法字符 `abc`，再猜出正确答案；按 `Ctrl+D` 可随时退出。
-
-   ```sh
-   git clone https://github.com/uniquejava/learn-blood.git
-   cd learn-blood/01-guess/solution
-   blood --version
-   blood run
-   ```
-
-2. **切到练习起点（`starter/`），确认初始状态**
-
-   还没补全代码时，下面最后一条 `blood test --tag step1` 报红灯是**正常现象**：
-
-   ```sh
-   cd ../starter
-   blood check
-   blood test --list
-   blood test --tag step1
-   ```
-
-3. **按手册分步完成并验收**
-
-   打开[第 1 章实战手册](01-guess/README.md)，按 **Step 1 → Step 2 → Step 3** 补全 `starter/main.blood`：
-   - Step 1、Step 2 用 `blood test --tag step1`、`blood test --tag step2` 验证直到变绿；
-   - Step 3（`main` 主循环）用 `blood check` 和 `blood run` 亲自试玩验证。
-
-   全部完成后，运行下面的验收命令，再与 `../solution/` 对照：
-
-   ```sh
-   blood test && blood check && blood lint main.blood && blood build
-   ```
-
----
+[章节目录](#章节目录) · [快速上手](#快速上手) · [联动演示](#联动演示) · [常用命令](#常用命令) · [跨章练习](ROADMAP.md)
 
 ## 章节目录
 
-### 第一阶段 · 命令行与数据基础（01–04）
+### 第一部分　命令行程序怎样处理输入
 
-> 本阶段无外部依赖，离线即可运行。
+猜数字时，程序可以把输错的文字当作 0 来处理，因为答案最小是 1。查成绩时，0 却是一个有效的分数。前两章讨论什么时候可以用默认值，后两章把这个问题带到配置文件和待办清单里。初次运行时没有清单文件，可以从空清单开始。如果旧文件还在，只是读不出来呢？
 
-| 章 | 实战手册 | 代码 | 你会学到 |
+| 章 | 正文 | 本章的问题 | 代码 |
 |---|---|---|---|
-| 01 | [猜数字](01-guess/README.md) | [starter](01-guess/starter/) · [solution](01-guess/solution/) | 函数、`if` 表达式、逐行读输入、`Option` 与 `??` 兜底 |
-| 02 | [学生成绩](02-grades/README.md) | [starter](02-grades/starter/) · [solution](02-grades/solution/) | `struct`、`Vec`、`Map`，区分 0 分与缺考 |
-| 03 | [读写 JSON 配置](03-config/README.md) | [starter](03-config/starter/) · [solution](03-config/solution/) | `@derive(std.Json)` 编解码、错误传播与 `MemFs` 内存文件测试 |
-| 04 | [命令行待办清单](04-todo/README.md) | [starter](04-todo/starter/) · [solution](04-todo/solution/) | 同 `namespace` 多文件包、JSON 持久化、退出码与 `Env.Test` |
+| 01 | [猜数字](01-guess/README.md) | 怎样用 `Option` 区分空行和输入结束？ | [练习](01-guess/starter/) · [参考](01-guess/solution/) |
+| 02 | [学生成绩](02-grades/README.md) | 用 `Map` 按姓名查分，怎样区分考了 0 分和没有成绩记录？ | [练习](02-grades/starter/) · [参考](02-grades/solution/) |
+| 03 | [读写 JSON 配置](03-config/README.md) | 文件能读，内容却不能解码成 `Config`，错误出在哪一步？ | [练习](03-config/starter/) · [参考](03-config/solution/) |
+| 04 | [命令行待办清单](04-todo/README.md) | 标记完成和查看清单的输出完全一样，怎样验证只有前者会保存修改？ | [练习](04-todo/starter/) · [参考](04-todo/solution/) |
 
-### 第二阶段 · 网络服务与数据库（05–08）
+### 第二部分　图书目录的客户端、服务端和存储
 
-> 本阶段首次运行需联网拉取外部依赖，缓存后可凭各章里的 `package.lock` 离线复现。
+第 05 章先用一份预设的 HTTP 响应写客户端。第 06 章实现它要访问的接口，第 08 章再用同一个接口下载两本书的目录记录。第 07 章单独介绍 SQLite，读完可以尝试[让图书服务从数据库读取目录](ROADMAP.md#让图书服务从-sqlite-读取目录)。
 
-| 章 | 实战手册 | 代码 | 你会学到 |
+| 章 | 正文 | 本章的问题 | 代码 |
 |---|---|---|---|
-| 05 | [用 HTTP 读取一本书](05-client/README.md) | [starter](05-client/starter/) · [solution](05-client/solution/) | 发送 GET 请求、校验状态码，用 `Client.Stub` 模拟 200/404 |
-| 06 | [提供图书 API](06-api/README.md) | [starter](06-api/starter/) · [solution](06-api/solution/) | `@derive(http.Api)` 路由契约、`layer` 实现与 Loopback 回环测试 |
-| 07 | [用 SQLite 保存书名](07-sqlite/README.md) | [starter](07-sqlite/starter/) · [solution](07-sqlite/solution/) | `sql`、`@derive(sql.Row)` 自动行映射与 `sql.sqlite.Memory` 内存库 |
-| 08 | [并发下载两本书](08-download/README.md) | [starter](08-download/starter/) · [solution](08-download/solution/) | `PoolTasks` + `Client.Reactor` 并发请求，部分失败不丢弃成功项 |
+| 05 | [用 HTTP 读取一本书](05-client/README.md) | 404 的响应体也能解码成一本书，客户端应该接受它吗？ | [练习](05-client/starter/) · [参考](05-client/solution/) |
+| 06 | [提供图书 API](06-api/README.md) | 一份 `http.Api` 声明怎样同时生成路由和测试客户端？ | [练习](06-api/starter/) · [参考](06-api/solution/) |
+| 07 | [用 SQLite 保存书名](07-sqlite/README.md) | 参数绑定和行映射各管哪一步？查不到记录时返回什么？ | [练习](07-sqlite/starter/) · [参考](07-sqlite/solution/) |
+| 08 | [并发下载两本书](08-download/README.md) | 请求完成的先后顺序不定，怎样把成功的响应写到正确的文件里？ | [练习](08-download/starter/) · [参考](08-download/solution/) |
 
-### 第三阶段 · Blood 核心机制（09–14）
+### 第三部分　从函数签名读懂一段程序
 
-> 本阶段无外部依赖；第 11、14 章附 `./lab.sh` 报错实验，第 11–14 章附 `./compare/run.sh` 跨语言对照（Java / Rust，第 13 章另含 JS）。
+前面几章已经用过 `needs`、`?` 和 `.clone()`。这里回到函数和调用方之间的约定，讨论由谁提供依赖、如何传递错误，以及函数返回后谁还可以使用传入的数据。
 
-| 章 | 实战手册 | 代码 | 你会学到 |
+| 章 | 正文 | 本章的问题 | 代码 |
 |---|---|---|---|
-| 09 | [给同一本书换运费](09-injection/README.md) | [starter](09-injection/starter/) · [solution](09-injection/solution/) | `service`、`layer`、`bundle` 与 `provide` 作用域依赖替换 |
-| 10 | [给命令行端口设默认值](10-option-result/README.md) | [starter](10-option-result/starter/) · [solution](10-option-result/solution/) | 区分参数缺失（`Option`）与具体错误（`Result` / `fails` / `catch`） |
-| 11 | [给学生改名与所有权](11-ownership/README.md) | [starter](11-ownership/starter/) · [solution](11-ownership/solution/) | 只读视图 `view`、显式 `mut` 借用、`.clone()` 与 `move` 零拷贝 |
-| 12 | [用闭包统计成绩](12-closures/README.md) | [starter](12-closures/starter/) · [solution](12-closures/solution/) | 高阶函数、尾随闭包、变量捕获及 `map` / `any` 及早求值顺序 |
-| 13 | [用迭代器查成绩](13-lazy/README.md) | [starter](13-lazy/starter/) · [solution](13-lazy/solution/) | 实现 `std.Iter` 按需推进游标，实测百万条数据的短路与耗时对比 |
-| 14 | [多线程求和](14-threads/README.md) | [starter](14-threads/starter/) · [solution](14-threads/solution/) | `Thread.spawn`、`join` 线性句柄消费与线程创建被拒时的数据回退 |
+| 09 | [给同一本书换运费](09-injection/README.md) | 两次调用 `receipt(2)`，为什么一次收 86 元，一次收 80 元？ | [练习](09-injection/starter/) · [参考](09-injection/solution/) |
+| 10 | [给命令行端口设默认值](10-option-result/README.md) | 怎样用 `Option`、`fails` 和 `Result` 分开处理参数缺失和端口无效？ | [练习](10-option-result/starter/) · [参考](10-option-result/solution/) |
+| 11 | [给学生改名](11-ownership/README.md) | 旧索引要保留原名，新索引能否直接接管名单中的姓名？ | [练习](11-ownership/starter/) · [参考](11-ownership/solution/) |
 
-### 第四阶段 · 进阶并发专题（15–19）
+### 第四部分　从遍历成绩单到并行求和
 
-> 除第 16 章复用 `http` 锁文件外其余各章均无外部依赖；第 15、17、18 章附 `./lab.sh` 报错实验，第 15–19 章附 `./compare/run.sh` 跨语言对照（第 15 章 Java / Rust；第 16–19 章 Java / Go / Rust，第 16 章 Java 对照需 JDK 21+）。
+先用五个分数观察闭包的调用顺序，再用一百万项成绩比较几种求和方法。第 13 至 15 章的基准程序使用相同的输入和计分规则，便于分别考察内存分配、线程创建和任务调度的成本。
 
-| 章 | 实战手册 | 代码 | 你会学到 |
+| 章 | 正文 | 本章的问题 | 代码 |
 |---|---|---|---|
-| 15 | [任务池与结构化并发](15-pool/README.md) | [starter](15-pool/starter/) · [solution](15-pool/solution/) | `PoolTasks`、`scope`/`fork`、`par_map` 与 `for_n_bounded`，实测 64 块任务调度成本 |
-| 16 | [等待网络时谁占着线程](16-io-concurrency/README.md) | [starter](16-io-concurrency/starter/) · [solution](16-io-concurrency/solution/) | `http.Client.Reactor` 与 `Tasks` 并发拉取慢速本地服务，比较不同并行宽度下的耗时 |
-| 17 | [Channel 与背压](17-channel/README.md) | [starter](17-channel/starter/) · [solution](17-channel/solution/) | 有界 `Channel`、`Sink` 引用计数自动收口、背压限流与 `errdefer` 防死锁 |
-| 18 | [共享状态与互斥](18-mutex/README.md) | [starter](18-mutex/starter/) · [solution](18-mutex/solution/) | `Shared<Mutex<T>>` 临界区保护、失败自动解锁与零锁 Channel 独占账本 Actor |
-| 19 | [超时、取消与竞争](19-timeout/README.md) | [starter](19-timeout/starter/) · [solution](19-timeout/solution/) | `Tasks.Deterministic` 确定性 `race`、`race_ok`、`with_timeout` 与零残留清理 |
+| 12 | [用闭包统计成绩](12-closures/README.md) | `any` 找到一项就停，前面传给 `map` 的闭包执行了几次？ | [练习](12-closures/starter/) · [参考](12-closures/solution/) |
+| 13 | [用迭代器查成绩](13-lazy/README.md) | 只找第一个达标值时，能否连后面的分数都不读？ | [练习](13-lazy/starter/) · [参考](13-lazy/solution/) |
+| 14 | [多线程求和](14-threads/README.md) | 如果有一条线程没能创建，谁来计算分给它的那一批？ | [练习](14-threads/starter/) · [参考](14-threads/solution/) |
+| 15 | [任务池与结构化并发](15-pool/README.md) | 分成 64 块计算，就需要创建 64 条线程吗？ | [练习](15-pool/starter/) · [参考](15-pool/solution/) |
 
-### 第五阶段 · 终极综合实战与验证（20–21）
+### 第五部分　并发程序在等什么
 
-> 第 20 章复用 `http` 与 `bsqlite` 锁文件，串联前 19 章核心能力；第 21 章通过 `test_deps` 引入 `verify`，补齐 Blood 最具特色的属性测试与模型检查。
+计算成绩时，各个任务几乎互不相干。换回图书下载器，任务会等网络、等写盘，也可能等另一个任务释放资源。并发度相同的两段程序，耗时和内存占用都可能相差很大。
 
-| 章 | 实战手册 | 代码 | 你会学到 |
+| 章 | 正文 | 本章的问题 | 代码 |
 |---|---|---|---|
-| 20 | [本地图书订购服务](20-bookstore/README.md) | [starter](20-bookstore/starter/) · [solution](20-bookstore/solution/) | 中文目录导入、SQLite 事务回滚、DI 运费/通知、并发抢购不超卖与 REST API |
-| 21 | [属性测试与模型检查](21-verify/README.md) | [starter](21-verify/starter/) · [solution](21-verify/solution/) | `std.Tape` 随机属性测试、自动收缩与 `--replay`、`pkg/verify` 状态机穷举证明 |
+| 16 | [等待网络时谁占着线程](16-io-concurrency/README.md) | 任务池宽度只有 2，16 个 HTTP 请求的等待时间能重叠多少？ | [练习](16-io-concurrency/starter/) · [参考](16-io-concurrency/solution/) |
+| 17 | [Channel 与背压](17-channel/README.md) | 写入比下载慢，容量为 2 的通道能把积压限制在多少页？ | [练习](17-channel/starter/) · [参考](17-channel/solution/) |
+| 18 | [共享状态与互斥](18-mutex/README.md) | 余额 100 元，同时支出两笔 80 元，谁有权修改账本？ | [练习](18-mutex/starter/) · [参考](18-mutex/solution/) |
+| 19 | [超时、取消与竞争](19-timeout/README.md) | 最快的镜像返回了错误，还要继续等吗？超时后谁清理临时文件？ | [练习](19-timeout/starter/) · [参考](19-timeout/solution/) |
 
----
+### 第六部分　图书订购与程序验证
+
+第 20 章实现一家网上书店。顾客下单时，程序在同一个事务里扣减库存、写入订单，等事务提交后再通知顾客下单成功。第 21 章先验证订单列表的分页算法，再为书店设计一项预留服务。假设同一种书有三本，反复预留和取消之后，总数还会是三本吗？
+
+| 章 | 正文 | 本章的问题 | 代码 |
+|---|---|---|---|
+| 20 | [本地图书订购服务](20-bookstore/README.md) | 两位顾客抢最后一本书，怎样保证只提交一笔订单？ | [练习](20-bookstore/starter/) · [参考](20-bookstore/solution/) |
+| 21 | [属性测试与模型检查](21-verify/README.md) | 如何从一次分页失败找出更小的反例？库存模型能验证到哪一步？ | [练习](21-verify/starter/) · [参考](21-verify/solution/) |
+
+## 快速上手
+
+可以直接从[第 01 章](01-guess/README.md)开始阅读。每章的「动手练习」集中说明要修改的函数、测试标签和预期结果。各章的 `starter/` 和 `solution/` 是独立的包，跳读时无须先完成前面的练习。
+
+运行示例需要 [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) 和 Clang 16 或更新版本。第 05 至 08、16、20、21 章使用外部包，首次运行时若本机没有相应缓存，需要联网获取 `package.lock` 锁定的依赖。
+
+```sh
+git clone https://github.com/uniquejava/learn-blood.git
+cd learn-blood
+blood --version
+(cd 01-guess/solution && blood run)
+```
+
+要自己写一遍，进入练习包。以猜数字为例，起点能通过静态检查，包含 4 条测试。第一组的 2 条测试都会失败，因为判断大小的函数还只返回空字符串。
+
+```sh
+cd 01-guess/starter
+blood check
+blood test --list
+blood test --tag step1
+```
+
+按[第 01 章的练习](01-guess/README.md#动手练习)补全 `main.blood`。练习包和参考包有时连测试数量也不同，保留练习包里的测试，只对照自己实现的函数。
 
 ## 联动演示
 
-学完第二阶段后，可以把[第 05 章](05-client/README.md)（HTTP 客户端）、[第 06 章](06-api/README.md)（图书 API）和[第 08 章](08-download/README.md)（并发下载）连在一起跑一遍：客户端加上 `live` 参数就会请求本地图书 API，下载器也会从同一服务并发拉取两本书。
-
-开两个终端，并确保**两个终端都位于仓库根目录**（如果还停留在 `01-guess/starter/`，先执行 `cd ../..`；把下面命令中的 `solution` 换成做完的 `starter` 同样有效）：
+在仓库根目录启动第 06 章的图书服务。
 
 ```sh
-# 终端 A：启动图书 API
-cd 06-api/solution
-blood run
+(cd 06-api/solution && blood run)
 ```
 
+服务运行期间，从仓库根目录分别调用两个客户端。第 05 章的 `live` 参数把预设的响应换成真实的 HTTP 请求。
+
 ```sh
-# 终端 B：单本查询 + 并发下载两本书
 (cd 05-client/solution && blood run -- live)
 (cd 08-download/solution && blood run && cat book-1.json && echo && cat book-2.json && echo)
 ```
 
-终端 B 会依次输出 `#1 Blood`、`saved 2/2` 和两本书的 JSON（下载生成的 `book-1.json`、`book-2.json` 已被 `.gitignore` 忽略）。试完在终端 A 按 `Ctrl+C` 停止服务即可；若 `18766` 端口被占用，同步修改这三章代码里的 `18766`（`08-download` 仅在 `solution/main.blood` 中预置了该端口，`starter` 需自行填写）。
+```text
+#1 Blood
+saved 2/2
+{"id":1,"title":"Blood"}
+{"id":2,"title":"Java"}
+```
 
-通关全书后，也可以直接进入[第 20 章](20-bookstore/README.md)运行 `blood run` 体验完整的本地图书订购验收流程，或用 `blood run -- serve` 起一个监听 `127.0.0.1:18768` 的持久化书店服务。
+这三个包约定使用端口 `18766`。第 08 章会写入或覆盖当前目录的两个 JSON 文件。换用自己的练习包时，检查下载器请求的端口是否与服务端一致。
 
----
+第 20 章的订购服务可以独立运行。`(cd 20-bookstore/solution && blood run)` 会在内存数据库中演示下单。要跨进程保留订单，见[第 20 章的练习](20-bookstore/README.md#动手练习)。
 
 ## 常用命令
 
-| 想做什么 | 执行目录 | 命令 |
+| 执行位置 | 命令 | 用途 |
 |---|---|---|
-| 查看本章测试标签 | `NN-*/starter/` | `blood test --list` |
-| 按步骤验证练习 | `NN-*/starter/` | `blood test --tag <标签>`（如 `step1`、`step2`，以 `--list` 输出为准） |
-| 全章门禁验收 | `NN-*/starter/` 或 `solution/` | `blood test && blood check && blood lint *.blood && blood build`（与 [`verify.sh`](verify.sh) 保持一致时可跳过 `package.blood`） |
-| 一键校验全仓 21 章 | 仓库根目录 | [`./verify.sh`](verify.sh)（加 `VERIFY_COMPARE=1` 会连带跑跨语言对照，需下述工具链） |
-| 观察所有权 / 线性类型报错 | `11`、`14`、`15`、`17`、`18` 章目录 | `./lab.sh` |
-| 与其他语言对照运行 | `11`–`19` 章目录 | `./compare/run.sh`（或加 `starter`；需 JDK 17+、Rust 2021，第 13 章另需 Node.js，第 16 章需 JDK 21+，第 16–19 章另需 Go） |
-| 查阅内置离线指南 | 任意目录 | `blood guide list` |
-| 查阅标准库签名与文档 | 任意章节的 `starter/` 或 `solution/` | `blood map --sig 'std.json.*'`、`blood show --docs std.json.decode` |
+| 练习包 | `blood test --list`、`blood test --tag step1` | 列出测试或只运行一组。具体标签见各章练习 |
+| 练习包或参考包 | `blood test && blood check && blood build` | 运行测试、检查整个包并构建入口 |
+| 练习包或参考包 | `blood lint main.blood` | 检查指定源文件。多文件包按需替换文件名 |
+| 练习包或参考包 | `blood map --sig 'std.json.*'`、`blood show --docs std.json.decode` | 查看标准库签名和文档 |
+| 第 11、14、15、17、18 章目录 | `./lab.sh` | 对照编译器拒绝的写法和修正后的版本 |
+| 第 11 至 19 章目录 | `./compare/run.sh` 或 `./compare/run.sh starter` | 用同一组数据核对不同语言的输出 |
+| 仓库根目录 | [`./verify.sh`](verify.sh) | 测试、检查、lint 并构建所有参考包，检查练习起点并列出测试，运行报错实验 |
 
----
+跨语言对照需要 JDK 17+ 和 Rust 2021。第 13 章还用到 Node.js，第 16 至 19 章还用到 Go，第 16 章的虚拟线程需要 JDK 21+。在仓库根目录执行 `VERIFY_COMPARE=1 ./verify.sh` 可以一起运行这些对照。
 
-## 下一步
-
-通关全部 21 章后，可以前往 **[进阶路线与跨章加练 →](ROADMAP.md)** 查看全套课程回顾、3 道跨章综合加练题，以及进一步探索 Blood UI、CLI 派生、FFI 与性能分析的离线指南入口。
+[跨章练习与延伸阅读](ROADMAP.md)

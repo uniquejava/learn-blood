@@ -1,72 +1,23 @@
 # 16 · 等待网络时谁占着线程
 
-[目录](../README.md#章节目录) · [上一章](../15-pool/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../17-channel/)
+[目录](../README.md#章节目录) · [上一章](../15-pool/) · [动手练习](#动手练习) · [下一章](../17-channel/)
 
-[第 15 章](../15-pool/)比较了多种 CPU 计算方式。这次我们让本地图书服务在每次响应前等待 40 毫秒，再用串行请求、`http.Client.Reactor` 和 `std.tasks.for_n_bounded` 分别拉取 **16 本书**。把任务池宽度调到 2，观察这 16 个请求的等待时间能否重叠。
+第 08 章的下载器一次查询两本书。在本机运行，响应往往快到看不出串行和并发的差别。这次我们让程序自己启动一个图书服务，每次收到查询，故意等 40 毫秒再返回书名。查 16 本书，逐本查询光是等待就得花 640 毫秒。如果服务能同时处理 16 次查询，客户端最快只需等一轮。
 
-> 本章复用[第 08 章](../08-download/)相同的 `http` 包与 `package.lock`，如本机已有缓存可直接离线运行。
+客户端和服务端运行在同一个进程里，共用任务池。现在把任务池的宽度调到 2，让同一时刻最多有两个任务执行 Blood 代码。查完这 16 本书，得等几轮？
 
-## 先看成品效果
+按上一章求和的经验，如果每个查询从开始到结束都要占用一个执行名额，16 次查询至少要排成 8 轮，光等待就得花 320 毫秒。这个推算的关键在于，任务等响应时，还占不占那个名额？
 
-默认 `demo` 模式会在本地随机空闲端口（`127.0.0.1:0`）起一个延迟 40 ms 的图书服务，用 `fetch_reactor` 并发拉取 8 本书后自动关闭服务：
+## 先把一次查询写清楚
 
-```text
-width=12
-fetched=8 first=Book #1 last=Book #8
-elapsed=42ms
-```
+服务接受 `GET /books/7`，返回 `{"id":7,"title":"Book #7"}`。查询一组编号时，调用方还要按原顺序得到图书，重复的编号也要保留。比如传入 `[7, 2, 7]`，第一项和第三项都应该是第 7 本书。
 
-核对返回数量和首尾书名。并行宽度 `width` 和用时 `elapsed` 会随运行环境变化。
-
-另外两种模式可以核对 16 本书在串行、`Reactor` 和 `Tasks` 三种写法下的输出一致性，并跑一遍 40 ms 延迟下的完整耗时对比：
-
-```sh
-cd 16-io-concurrency/solution
-blood run
-blood run --release -- compare
-blood run --release -- bench
-```
-
-体验完成品记得回到 `16-io-concurrency/`，我们从 `starter/` 起步，分 3 步把串行、Reactor 并发和任务池限流并发全部写出来。
-
----
-
-## 准备工作：认识目录结构并确认起点
-
-打开 [16-io-concurrency/](.) 目录，看看这一章的完整布局：
-
-- [starter/package.blood](starter/package.blood) 与 [starter/package.lock](starter/package.lock)：声明包名 `lesson16`、工具链 `0.0.25` 与 `http` 依赖（锁文件与第 08 章保持一致）。
-- [starter/server.blood](starter/server.blood)：**已经完整为你准备好的本地慢速 HTTP 服务**（基于 `http.BoundServer` + `http.WorkerPool` 绑定 `127.0.0.1:0` 动态端口，支持 16 路并发响应 `/books/{id}`，并在客户端结束后自动关闭和回收）。
-- [starter/client.blood](starter/client.blood)：客户端模块，**已经保留好了 `Book` 和 `FetchError` 定义**，留出了 Step 1（`fetch_serial`）和 Step 2（`fetch_reactor`、`fetch_tasks`）的 `TODO`。
-- [starter/main.blood](starter/main.blood)：主程序入口，**已经保留好了 `main()` 与 `http.Client.Reactor` 注入壳**，留出了 Step 3 的 `demo` 与 `compare`。
-- [starter/benchmark.blood](starter/benchmark.blood)：**已经完整保留好的耗时测量模块**（对比 16 个请求在 `serial`、`reactor max=4`、`reactor max=16`、`tasks max=16` 下的毫秒数）。
-- [starter/io_tests.blood](starter/io_tests.blood)：独立测试文件，包含 7 条分步单元测试（前半段用 `http.Client.Stub` 零等待离线测试，后半段直连本地真实回环服务）。
-- [compare/](compare/)：[VirtualFetch.java](compare/VirtualFetch.java)（Java 21 虚拟线程）、[goroutine_fetch.go](compare/goroutine_fetch.go)（Go goroutine）、[std_fetch.rs](compare/std_fetch.rs)（Rust）与四语言对照脚本 [compare/run.sh](compare/run.sh)。
-
-先进入 `starter/`，确认初始环境是通的：
-
-```sh
-cd 16-io-concurrency/starter
-blood check
-blood test --list
-```
-
-你会看到 `ok: check`，以及列出的 7 条分步测试：
-
-- `@tag("step1")`：`serial returns books in request order`、`serial checks status before decoding`、`serial rejects invalid JSON`
-- `@tag("step2")`：`reactor preserves order and duplicates across batches`、`reactor propagates status, JSON and transport errors`、`reactor and tasks fetch eight books over loopback`、`tasks propagate a real 404 and release the server`
-
-> **动手前先跑一次 `blood test --tag step1` 看到 3 条全红是正常的，补全代码变绿才算过关。**
-
-如果中途卡壳，随时可以对照 [solution/](solution/)。
-
----
-
-## Step 1：在 `client.blood` 实现 `fetch_serial`——先把单请求的校验与解码打牢
-
-和[第 05 章](../05-client/)相比，这一步我们把“发请求 → 查状态码 → 解 JSON”收拢进两个干净的辅助函数 `request` 和 `decode_book`，把传输错误、非 200 状态码和 JSON 损坏清晰映射到同一个 `FetchError` 枚举里：
+第 08 章下载文件时，遇到一本书下载失败还可以继续保存其他书。这里要交付一张完整的书单，少了任何一项，调用方都得知道哪里出了问题。
 
 ```rust
+@derive(std.Json)
+pub struct Book { id: u64, title: str }
+
 pub enum FetchError {
     Http(http.ClientError),
     BadStatus(u16),
@@ -74,11 +25,7 @@ pub enum FetchError {
 }
 ```
 
-### 改哪里
-
-打开 [starter/client.blood](starter/client.blood)，在 `FetchError` 下方补充辅助函数并实现 `// TODO(Step 1)` 处的 `fetch_serial`。
-
-### 写什么
+第 10 章的端口错误只要区分名称。这里还要知道出错的细节，所以每个变体后面都写了它携带的数据类型。`BadStatus(u16)` 让程序能把实际状态码放进 `.BadStatus(404)`，另两个变体则分别保存客户端和 JSON 解码器给出的错误。比如服务器返回了 404 和一段纯文本，调用方最想知道的是 404。先解码就会把它误报成 JSON 错误。
 
 ```rust
 priv fn request(base: str, id: u64) -> http.ClientRequest {
@@ -108,44 +55,15 @@ pub fn fetch_serial(base: str, ids: Vec<u64>) -> Vec<Book> needs { http.Client }
 }
 ```
 
-### 为什么这样写
+`fetch_one` 里有个稍显绕远的写法。它用 `try` 把 `execute` 的失败收进 `Result`，`decode_book` 紧接着又用 `match` 把失败传出去。原因在于稍后的批量接口直接返回一组 `Result`。先把两种输入统一，三种查询方式就可以共用一套错误处理。
 
-1. **先判状态码再解 JSON**：遇到 404 或 503 时响应体往往是纯文本 `"missing"` 或 `"busy"`，先检查 `response.status != 200` 就能立刻返回 `.BadStatus(404)`，不会误报成 `.BadJson`。
-2. **`decode_book` 直接接收 `Result<http.ClientResponse, http.ClientError>`**：这样无论来自单次的 `try http.Client.execute(...)`，还是来自下一步批量接口 `http.Client.execute_all(...)` 返回的结果数组，都能复用同一套解码与报错逻辑！
+`decode_book` 接管一项结果，遇到 `.Err` 就把原始错误包进 `.Http`。即便成功拿到了响应，这个接口也只接受 200。正文转成文本和解码成 `Book` 是两次独立的转换，各自用 `catch` 把错误归到对应的变体。
 
-### 怎么验证
+在 `fetch_serial` 里，只有第 7 本书已解码并加入向量，才会去请求第 2 本。要让等待时间重叠，就得改变发出请求的时机。
 
-在 `16-io-concurrency/starter` 目录下运行第 1 步的 3 条测试（全走 `http.Client.Stub`，瞬间完成）：
+## 一次交给客户端，还是每个任务查一本？
 
-```sh
-blood test --tag step1
-```
-
-预期 3 条测试全部通过。
-
----
-
-## Step 2：在 `client.blood` 实现 `fetch_reactor` 和 `fetch_tasks`——两种 I/O 并发路径
-
-现在来看同一批网络请求在 Blood 里的两种并发驱动方式：
-
-```text
-路径 A · fetch_reactor（事件循环多路复用）
-  全部 ClientRequest ──► http.Client.execute_all(requests, max_in_flight)
-                         单个 HTTP Reactor 事件循环同时推进多条连接，按输入顺序返回全部结果
-
-路径 B · fetch_tasks（任务池扇出）
-  ids.len() 个任务 ───► std.tasks.for_n_bounded(n, limit) { i => try fetch_one(...) }
-                         由 Tasks 调度多条并发任务，每条任务在等 I/O 时出让执行槽位
-```
-
-### 改哪里
-
-打开 [starter/client.blood](starter/client.blood)，找到带 `// TODO(Step 2)` 注释的 `fetch_reactor` 和 `fetch_tasks`。
-
-### 写什么
-
-补全这两个函数：
+第 08 章用过 `execute_all`。把所有请求交给它，允许客户端同时推进多条连接。`max_in_flight` 限制尚未完成的请求数，结果按提交顺序排列。
 
 ```rust
 pub fn fetch_reactor(base: str, ids: Vec<u64>, max_in_flight: u64) -> Vec<Book>
@@ -157,7 +75,13 @@ pub fn fetch_reactor(base: str, ids: Vec<u64>, max_in_flight: u64) -> Vec<Book>
     for result in move results { books.push(decode_book(move result)?) }
     books
 }
+```
 
+对 `[7, 2, 7]` 来说，假如第 2 本先到，它仍然在结果向量的中间。`for result in move results` 依次取出每项的所有权，再交给 `decode_book`。整个批次返回后才开始这个循环。因此第二项解码失败时，第三次请求可能早已完成。
+
+另一种写法可以原样复用 `fetch_one`。把请求编号的下标当作第 15 章的任务编号，每个任务查一本。
+
+```rust
 pub fn fetch_tasks(base: str, ids: Vec<u64>, max_in_flight: u64) -> Vec<Book>
     needs { std.tasks.Tasks, http.Client } fails { FetchError } {
     let limit = if max_in_flight == 0 { http.CLIENT_DEFAULT_BATCH_MAX_IN_FLIGHT } else { max_in_flight }
@@ -175,77 +99,72 @@ pub fn fetch_tasks(base: str, ids: Vec<u64>, max_in_flight: u64) -> Vec<Book>
 }
 ```
 
-### 为什么这样写
+`for_n_bounded` 给闭包传入下标 `i`，同时最多运行 `limit` 个这样的任务。并发上限传 0 时，这里显式采用 HTTP 批量接口的默认值。闭包用 `try` 把每次查询的结果保留下来，让任务返回 `Result<Book, FetchError>`。最后一个循环仍按输入顺序收集图书，遇到错误就把它传给调用方。
 
-1. **为什么 `fetch_reactor` 的 `needs` 里甚至不需要 `std.tasks.Tasks`？**
-   `http.Client.execute_all` 把并发多路复用封装在了 `http.Client.Reactor` 层内部；调用方只需要交出请求切片和并发上限 `max_in_flight`，就能拿回**与输入严格同序**的结果向量（哪怕第 8 个请求比第 1 个先回包）。
-2. **`fetch_tasks` 怎么把错误安全带出任务闭包？**
-   `std.tasks.for_n_bounded` 的闭包本身不带 `fails` 通道，所以用 `try fetch_one(...)` 把每次调用转成 `Result<Book, FetchError>` 装进返回值数组，等所有受限任务结束后再统一检查并 `fail err`。同时把 `max_in_flight == 0` 兜底成默认批量并发数 `http.CLIENT_DEFAULT_BATCH_MAX_IN_FLIGHT`，满足 `for_n_bounded` 要求上限大于 0 的前置条件。
-3. **两条路径在并发模型上有什么区别？**
-   - 当你只是批量发一批同构 HTTP 请求时，`fetch_reactor`（`execute_all`）最轻量，由 HTTP Reactor 事件循环直接复用连接与 I/O 事件；
-   - 当每个并发分支除了 HTTP 还要穿插别的业务逻辑（比如先查库、再发请求、再写缓存）时，`fetch_tasks`（`for_n_bounded` / `scope`）更灵活。
+这两段代码把不同的工作交给了并发执行。前一段让 HTTP 客户端管理一批请求，解码集中在批次返回后。后一段让每个任务负责一次完整查询，包括解码。两者底层都使用 `http.Client.Reactor`。
 
-### 怎么验证
+Java 的 `HttpClient` 也能写出这两种调用方式。可以先对每个请求调用 `sendAsync`，收齐所有 future 再依次取结果。也可以给每次同步 `send` 分配一个虚拟线程。后一种写法在单次调用里依然要等响应，其他请求却可以在此期间继续执行。
 
-运行第 2 步的 4 条测试：
+## 服务端能不能同时处理 16 个请求？
 
-```sh
-blood test --tag step2
-```
-
-预期 4 条测试全部通过——前 2 条用 `http.Client.Stub` 验证顺序保持与错误传播，后 2 条会拉起真正的本地回环慢速服务（5 ms 延迟），验证乱序 ID、完整响应头、404 传播以及服务零泄漏关闭！
-
----
-
-## Step 3：在 `main.blood` 实现 `demo` 和 `compare`
-
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 3)` 注释的 `demo` 和 `compare` 函数（`main()` 已经用 `with_server` 包好了服务启停与 `http.Client.Reactor` 注入）。
-
-### 写什么
-
-补全 `demo`、`summary` 和 `compare`：
+如果服务端每次只处理一个请求，无论客户端怎么写，16 次等待都得排成一列。实验把服务端的 `http.WorkerPool` 配置为 16 个并发处理请求的任务，每个请求在生成响应前都会等待一段时间。
 
 ```rust
-priv fn demo(base: str) -> str needs { http.Client, std.tasks.Tasks } fails { FetchError } {
-    let ids = book_ids(8)
-    let start = std.perf.now_ns()
-    let books = fetch_reactor(base, ids, 8)?
-    let ms = elapsed_ms(start)
-    verify(books, 8)
-    let output = "width=${std.tasks.Tasks.width()}\n"
-    output.push("fetched=${books.len()} first=${books[0].title} last=${books[7].title}\n")
-    output.push("elapsed=${ms}ms\n")
-    output
+std.tasks.sleep(std.time.millis(delay_ms)) catch {
+    std.tasks.Cancelled {} => return .Reply(http.Response.status(503)),
 }
-
-priv fn summary(label: str, books: Vec<Book>) -> str {
-    verify(books, 16)
-    "$label count=${books.len()} first=${books[0].title} last=${books[15].title}\n"
-}
-
-priv fn compare(base: str) -> str needs { http.Client, std.tasks.Tasks } fails { FetchError } {
-    let ids = book_ids(16)
-    let output = summary("serial", fetch_serial(base, ids)?)
-    output.push(summary("reactor", fetch_reactor(base, ids, 16)?))
-    output.push(summary("tasks", fetch_tasks(base, ids, 16)?))
-    output
-}
+.Reply(http.Response.json(200, Book { id, title: "Book #$id" }))
 ```
 
-### 怎么验证
+`sleep` 模拟等待。正常等完，`.Reply` 把一份 200 响应交回 HTTP 服务。如果等候期间任务被取消，`sleep` 会报告 `Cancelled`，处理函数改为返回 503。实验测量的是正常等完的情形。
 
-在 `16-io-concurrency/starter` 目录下依次检查并跑通三种模式：
+这里有两个容易混淆的数。`http.WorkerPool` 的 16 表示服务端可以同时受理 16 个请求。任务池宽度 2 限制的是同时执行代码的任务数。服务端完全可以同时有 16 个请求在等这 40 毫秒过去。
+
+服务绑定本机回环地址，由系统分配端口。每条连接只处理一次请求。客户端的计时从发起一组查询前开始，到返回图书向量为止，包含建立连接、等待和解码。服务启动、停止以及逐本核对结果都在计时之外。
+
+下面是一次复测。环境为 macOS 15.7.4 arm64、Blood 0.0.25，使用发布构建，每种宽度运行三次，表中取各项中位数。
+
+| 查询方式 | 任务池宽度 12 | 任务池宽度 2 |
+|---|---:|---:|
+| 串行 | 665 ms | 667 ms |
+| 批量，最多 4 个请求 | 167 ms | 167 ms |
+| 批量，最多 16 个请求 | 42 ms | 43 ms |
+| 每个任务查一本，最多 16 个任务 | 43 ms | 43 ms |
+
+先看表的第二行。16 个请求，每次至多发 4 个，分四轮，服务端等待约 160 毫秒。把请求上限放宽到 16，耗时就接近一轮。这里真正限制等待能重叠多少的是在途请求数。
+
+最后一行比较意外。任务池宽度降到 2，每个任务仍然调用同步形式的 `fetch_one`，总耗时却只有 43 毫秒。开头算出的 320 毫秒，隐含了一个前提，即任务从开始查询到拿到响应一直占着执行名额。
+
+`std.tasks.Tasks.width()` 报告的是同时执行任务代码的并行度上限。运行时能在许多标准库 I/O 等待期间把执行名额让给其他任务。原来的系统线程可能仍在等待，其他线程可以接着执行代码。于是，同一时刻可以有两个任务在执行，另有许多请求在等待响应。
+
+这组数据说明请求的等待确实重叠了。它没有测量进程一共创建了多少条系统线程。换成阻塞式外部函数调用，也不能凭这个实验推断运行时一定能让出执行名额。
+
+## 动手练习
+
+从仓库根目录进入[练习包](starter/)。本章使用锁定的 [http 包](starter/package.lock)，回环测试会自行启动本地服务，无须另开第 06 章的服务。
 
 ```sh
+cd 16-io-concurrency/starter
 blood check
-blood run
-blood run --release -- compare
-blood run --release -- bench
+blood test --list
+blood test --tag step1
 ```
 
-预期 `blood run --release -- compare` 输出：
+起点列出 7 条测试，第一组 3 条都失败。先在 [client.blood](starter/client.blood) 实现查询。`request`、`decode_book` 和 `fetch_one` 需要自行提取，练习文件只给了三个公开函数的签名。
+
+| 位置 | 验证方法 |
+|---|---|
+| `TODO(Step 1)` | `blood test --tag step1` 的 3 条测试检查串行结果的顺序、404 和损坏的 JSON |
+| `TODO(Step 2)` | `blood test --tag step2` 的 4 条测试检查批量查询、重复编号、各类错误和两次真实回环实验 |
+
+在 [main.blood](starter/main.blood) 补上 `TODO(Step 3)`。已有的 `with_server` 会把服务地址传入。`demo` 用 `book_ids(8)` 和上限 8 做一次批量查询，取 `std.perf.now_ns()` 记录起点，用 `elapsed_ms(start)` 算出耗时。`compare` 分别用三种写法查 16 本。用 [benchmark.blood](starter/benchmark.blood) 里的 `verify` 检查每一本的编号和书名。
+
+```sh
+blood run
+blood run --release -- compare
+```
+
+默认运行显示任务池宽度和耗时，中间一行应为 `fetched=8 first=Book #1 last=Book #8`。`compare` 把服务延迟设为 25 毫秒，只核对结果。
 
 ```text
 serial count=16 first=Book #1 last=Book #16
@@ -253,102 +172,26 @@ reactor count=16 first=Book #1 last=Book #16
 tasks count=16 first=Book #1 last=Book #16
 ```
 
----
-
-## 实测对比：16 条 40 ms 请求，等待 I/O 时到底发生了什么？
-
-在同一目录运行两次基准命令，第二次将任务池宽度限制为 2。
-
-```sh
-blood run --release -- bench
-BLOOD_THREADS=2 blood run --release -- bench
-```
-
-### 本机实测参考
-
-Blood 0.0.25，macOS 15.7.4 arm64。每种宽度下运行同一份 Release 程序三次，取耗时中位数。
-
-| 方案 | 默认 `width=12`（ms） | `width=2`（ms） |
-|---|---:|---:|
-| `serial` | 662 | 664 |
-| `reactor max=4` | 166 | 167 |
-| `reactor max=16` | 42 | 42 |
-| `tasks max=16` | 42 | 43 |
-
-如果每个请求在等待网络时一直占用一个执行槽位，两个槽位就得分 8 轮处理 16 个请求，光是服务端延迟就需要 `8 × 40 = 320 ms`。表中两种 16 路并发方案在 `width=2` 时仍接近一轮延迟，说明请求的等待时间发生了重叠。
-
-- **`reactor max=16`**：`http.Client.Reactor` 用非阻塞 I/O 事件循环把 16 条 socket 的读写多路复用到一起，等包期间根本不需要为每条请求霸占执行线程。
-- **`tasks max=16`**：Blood 任务池在遇到标准库 I/O、通道或锁等待时，会把当前任务的**执行槽位（slot）借给其他就绪任务**。不过这里也要说清楚一个细节：`Tasks.width()` 表示的是“允许同时执行 Blood 代码的并发宽度”，阻塞时运行时可能会借助额外的载体线程承接系统调用，所以 `width=2` 说明“仅 2 个执行槽位就能顺利调度 16 个等待 I/O 的任务”，但不代表整个操作系统进程里真的只有 2 条 OS 线程。
-
----
-
-## 最终验收
-
-在 `16-io-concurrency/starter/` 目录下跑完所有门禁检查：
+完整检查后，可以分别对照[客户端](solution/client.blood)和[入口](solution/main.blood)。[服务端](starter/server.blood)和计时程序都已提供。
 
 ```sh
 blood test
 blood check
-blood lint main.blood
-blood lint client.blood
-blood lint server.blood
-blood lint benchmark.blood
-blood lint io_tests.blood
+for f in client.blood main.blood server.blood benchmark.blood io_tests.blood; do blood lint "$f"; done
 blood build
+diff -u client.blood ../solution/client.blood
+diff -u main.blood ../solution/main.blood
 ```
 
-7 条测试、五个 `.blood` 文件 lint 与构建全绿后，回到 `16-io-concurrency/` 对比 `starter/` 与 `solution/`：
+### 复测两种并行度
 
 ```sh
-cd ..
-diff -ru starter solution
+BLOOD_THREADS=12 blood run --release -- bench
+BLOOD_THREADS=2 blood run --release -- bench
 ```
 
----
+各跑三次，先核对表头里的 `requests=16 delay_ms=40` 和 `width`，再比较中位数。可以单独把批量请求的上限改成 8。要是客户端和服务端都没有其他瓶颈，16 次请求需要几轮等待？
 
-## Java 虚拟线程、Go Goroutine 与 Rust 对照
+从章目录运行 `./compare/run.sh starter`，用 [Java 21 虚拟线程](compare/VirtualFetch.java)、[Go](compare/goroutine_fetch.go) 和 [Rust](compare/std_fetch.rs) 核对输出。脚本比较三行结果，不能用来给不同运行时的调度效率排序。
 
-在 `16-io-concurrency/` 章根目录运行 [compare/run.sh](compare/run.sh)（需要 JDK 21+、Go 与 Rust 2021+），四门语言会各自起一个本地延迟服务并发拉取 16 本书并核对输出完全一致：
-
-```sh
-# 用参考答案 solution/ 对照
-./compare/run.sh
-
-# 用你自己写好的 starter/ 对照
-./compare/run.sh starter
-```
-
-- **Java 21+ · 虚拟线程（Virtual Threads）**：
-  [compare/VirtualFetch.java](compare/VirtualFetch.java) 用 `Executors.newVirtualThreadPerTaskExecutor()` 给每个请求派一条虚拟线程，代码写起来还是熟悉的同步 `httpClient.send(...)`，底层在阻塞 I/O 时自动从平台载体线程卸载（unmount），把载体线程让给别人。
-- **Go · Goroutine + `net/http`**：
-  [compare/goroutine_fetch.go](compare/goroutine_fetch.go) 直接用 `go func()` 搭配 `sync.WaitGroup` 扇出 16 个请求，Go 运行时的网络轮询器（netpoller）会在 socket 等待时自动挂起 goroutine、复用少量 OS 线程。
-- **Rust · 标准库线程 vs Tokio 异步运行时**：
-  为了不依赖外网 crate，[compare/std_fetch.rs](compare/std_fetch.rs) 用标准库阻塞线程完成了同构对照；而在真实 Rust 网络服务里，通常会引入 Tokio（`async`/`await` + `tokio::spawn` / `buffer_unordered`）把高并发等待折叠到少量工作线程上的事件循环里。
-
-| 对比维度 | Java 21（虚拟线程） | Go（goroutine） | Rust（Tokio 生态） | Blood 0.0.25（`Reactor` + `Tasks`） |
-|---|---|---|---|---|
-| 写起来像同步还是异步？ | 同步阻塞写法 | 同步阻塞写法 | 需标记 `async`/`await`（函数染色） | 同步直觉写法（无 `async` 染色） |
-| 批量 HTTP 并发 | 虚拟线程 + `HttpClient` | goroutine + `WaitGroup` / 信号量 | `futures::stream::buffer_unordered` | `http.Client.execute_all` 或 `for_n_bounded` |
-| 离线无网络单测 | 需自行抽象或起 mock server | `httptest.NewServer` | 需 mock trait 或本地 server | 原生 `provide { http.Client.Stub }` 零端口瞬测 |
-
----
-
-## 课后挑战
-
-做完主流程后，可以继续在 `starter/` 里尝试下面三个练习：
-
-1. **试试单线程宽度 `BLOOD_THREADS=1`**：在 `starter/` 里运行 `BLOOD_THREADS=1 blood run --release -- bench` 和 `BLOOD_THREADS=1 blood test --tag step2`，看看把任务宽度压到 1 之后，`reactor max=16` 和 `tasks max=16` 各自跑出多少毫秒。
-2. **加一个 2 路限流档位**：在 `starter/benchmark.blood` 里加一行 `measure("reactor max=2", ...)`，提前心算一下 16 条 40 ms 请求在 2 路并发下大概需要多少毫秒（提示：`16 / 2 × 40 ms`），再跑 `bench` 核对你的预测。
-3. **看看局部失败怎么处理**：回忆[第 08 章](../08-download/)和本章的差别——第 08 章遇到单本书 503 时照常保存另一本成功的书，而本章 `fetch_reactor` 遇到任何一本失败就整体 `fail`。想一想什么场景需要“整体原子失败”，什么场景适合“部分成功继续写盘”？
-
-如果想翻看本机 HTTP 客户端批量执行与 Reactor 配置的完整文档，可以在 `starter/` 目录运行：
-
-```sh
-blood show --docs http.Client.execute_all
-blood show http.ClientReactorConfig
-blood show http.BoundServer
-```
-
----
-
-现在我们既能把多核算力榨干，也能把几十路网络等待压成一轮回包时间。可一旦上游并发拉数据的速度远超下游写磁盘的速度，内存里就会开始积压——[第 17 章](../17-channel/)我们就用有界 Channel 搭起带**背压**的三段流水线，让慢消费者优雅地拖住快生产者。
+[上一章 · 任务池与结构化并发](../15-pool/) · [目录](../README.md#章节目录) · [下一章 · Channel 与背压](../17-channel/)

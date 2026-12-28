@@ -1,84 +1,74 @@
 # 18 · 共享状态与互斥
 
-[目录](../README.md#章节目录) · [上一章](../17-channel/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../19-timeout/)
+[目录](../README.md#章节目录) · [上一章](../17-channel/) · [动手练习](#动手练习) · [下一章](../19-timeout/)
 
-[第 17 章](../17-channel/)用有界通道把数据一份份往下游传递，任何两段流水线都不碰同一块可变内存。但现实业务里总绕不开同一份共享账本——比如**一个只有 100 元余额的账户，两个并发任务同时发起各 80 元的转账**。如果不加保护，两边都可能先看到余额 100 元、各自扣掉 80 元，账本直接透支，甚至连流水记录都写乱。
+一个账户里有 100 元，同时收到两笔各 80 元的扣款请求。无论哪一笔先处理，最后都应该有一笔成功，一笔因余额不足被拒绝。账户还剩 20 元，明细里只有一条 80 元的支出。
 
-在 Blood 里，如果直接试图在 `fork` 里修改外层普通结构体，编译器会在运行前就直接把你拦下来。这一章我们会用两种截然不同却同样安全的主流并发架构解决同一道账本并发题，再放到同一张表里正面比较：
+上一章用原子计数器统计页数。扣款还要登记明细，即使余额能用一次原子操作更新，其他任务仍可能看到钱已经扣了，明细却还没写。我们先把一笔扣款涉及的修改放进 `withdraw`，再考虑怎样让两个任务安全地调用它。
 
-1. **加锁共享内存**：`std.sync.Shared<std.sync.Mutex<Account>>`（类似 Rust 的 `Arc<Mutex<T>>` / Java 的 `synchronized`）。
-2. **独占账本 Actor**：零锁！让唯一一个任务独占 `Account`，外部全部通过[第 17 章](../17-channel/)学过的 `Channel` 发请求、用一次性回执 `Sink<bool>` 等结果。
+```rust
+priv struct Account { balance: u64, log: Vec<u64> }
 
-## 先看成品效果
+@derive(Copy)
+priv struct InsufficientFunds { requested: u64, available: u64 }
 
-默认 `demo` 模式会用两种架构分别跑一遍“100 元账户同时转出两笔 80 元”：
+@derive(Copy)
+priv struct LedgerReport { succeeded: u64, rejected: u64, balance: u64, entries: u64 }
 
-```text
-mutex succeeded=1 rejected=1 balance=20 entries=1
-actor succeeded=1 rejected=1 balance=20 entries=1
+priv fn withdraw(mut acc: Account, amount: u64) fails { InsufficientFunds } {
+    if acc.balance < amount {
+        fail InsufficientFunds { requested: amount, available: acc.balance }
+    }
+    acc.balance -= amount
+    acc.log.push(amount)
+}
 ```
 
-无论哪一边，都严格保证**恰好 1 笔成功、1 笔被拒、余额剩下 20 元、流水记下 1 条**。
+`withdraw` 要求以 `mut` 借入账户。在这次借用期间，它可以检查余额、扣款并登记明细。余额不足时，`fail` 把请求金额和可用余额一起交给调用方，两个字段都还没改。
 
-`compare` 模式还会再加测一组“10 个并发任务同时各转出 20 元”（结果必须是 5 笔成功、5 笔被拒、余额归零、流水 5 条）。想先体验成品，可以在 `solution/` 里运行：
+如果两个任务分别读取余额，看到的都可能是 100 元。此后哪怕给每一次写入单独加锁，第二个任务的判断也已经过时。我们需要把从检查到记账的整段操作放在同一个临界区里。
 
-```sh
-cd 18-mutex/solution
-blood run
-blood run -- compare
+## 让两个任务轮流借用同一个账户
+
+Java 里可以让两个任务共享一个 `Account`，用同一把锁保护整个方法调用。
+
+```java
+synchronized (account) {
+    return account.withdraw(amount);
+}
 ```
 
-体验完记得回到 `18-mutex/`，我们从 `starter/` 起步，分 3 步把互斥锁版和通道独占版账本亲手写出来。
+Blood 对跨任务修改还有一层限制。试图在两个 `fork` 里直接把外面的局部变量 `acc` 作为 `mut acc` 传给 `withdraw`，编译器会拒绝。要让多个任务共同操作账户，可以把账户交给互斥锁管理。
 
----
-
-## 准备工作：认识目录结构并确认起点
-
-打开 [18-mutex/](.) 目录，看看这一章的完整布局：
-
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson18`、入口 `lesson18.main` 和工具链版本 `0.0.25`（无外部依赖，离线可运行）。
-- [starter/ledger.blood](starter/ledger.blood)：核心账本模块，**已经为你保留好了 `Account`、`InsufficientFunds`、`LedgerReport` 以及单次扣款逻辑 `withdraw`**，留出了 Step 1（`run_mutex`）和 Step 2（`run_actor`）的 `TODO`。
-- [starter/main.blood](starter/main.blood)：主程序入口，**已经保留好了 `main()` 模式分发器（带 `provide { std.tasks.PoolTasks }`）**，留出了 Step 3 的 `demo` 与 `compare`。
-- [starter/mutex_tests.blood](starter/mutex_tests.blood)：独立测试文件，包含 6 条分步单元测试（涵盖双人抢 80 元、十人抢 20 元、失败扣款自动解锁、空请求列表）。
-- [lab.sh](lab.sh) 与 [labs/](labs/)：两个编译错误实验——演示忘记释放线性 `Shared<Mutex<T>>`，以及试图在 `fork` 里直接改普通 `Account` 时编译器当场拦下的 `worker_violation`。
-- [compare/](compare/)：[Ledger.java](compare/Ledger.java)、[ledger.go](compare/ledger.go)、[ledger.rs](compare/ledger.rs) 与四语言对照脚本 [compare/run.sh](compare/run.sh)。
-
-先进入 `starter/`，确认初始环境是通的：
-
-```sh
-cd 18-mutex/starter
-blood check
-blood test --list
+```rust
+let account = std.sync.Shared.new_mutex(Account { balance: initial, log: [] })
 ```
 
-你会看到 `ok: check`，以及列出的 6 条分步测试：
+这里得到的类型是 `Shared<Mutex<Account>>`。外面的 `Shared` 允许不同任务各持有一份指向同一对象的句柄。里面的 `Mutex` 负责安排独占访问。多一个句柄不会多出一份余额。
 
-- `@tag("step1")`：`the mutex allows only one withdrawal of 80 from 100`、`the mutex allows five of ten withdrawals of 20`、`a failed withdrawal unlocks the mutex for the next caller`
-- `@tag("step2")`：`the actor allows only one withdrawal of 80 from 100`、`the actor allows five of ten withdrawals of 20`、`the actor returns the untouched account when no clients send requests`
+以 `run_mutex(100, [80, 80])` 为例。`initial` 是初始余额 100，`amounts` 里每个金额对应一个扣款任务。下面是循环里处理一笔 `amount` 的代码，任务只要返回这笔扣款是否成功。
 
-> **动手前先跑一次 `blood test --tag step1` 看到 3 条全红是正常的，补全代码全绿才算过关。**
-
-如果中途卡壳，随时可以对照 [solution/](solution/)。
-
----
-
-## Step 1：在 `ledger.blood` 实现 `run_mutex`——用 `Shared<Mutex<Account>>` 守住临界区
-
-先看清 `Shared<Mutex<T>>` 在 Blood 里的四个固定动作：
-
-```text
-1. 装箱：let account = Shared.new_mutex(Account { ... })
-2. 分发：在每个 fork 内调用 let shared = Shared.share(account)
-3. 加锁：Shared.with_mutex(shared) { mut acc => ... }  （退出或 fail 都会自动解锁）
-4. 回收：每个 fork 内 Shared.release_mutex(move shared)
-         最后全部 join 完，用 Shared.try_unwrap_mutex(move account) 拆箱取回最终账本
+```rust
+let task = fork {
+    let shared = std.sync.Shared.share(account)
+    // A failed withdrawal leaves the lock before we inspect the result.
+    let result = try {
+        std.sync.Shared.with_mutex(shared) { mut acc => withdraw(mut acc, amount)? }
+    }
+    std.sync.Shared.release_mutex(move shared)
+    result.is_ok()
+}
 ```
 
-### 改哪里
+`share(account)` 为当前任务取得一个句柄。`with_mutex` 拿到锁后才调用闭包，把锁内的账户作为 `mut acc` 借给它。某个任务先扣掉 80 元，另一个任务进入闭包时读到的余额就是 20 元。
 
-打开 [starter/ledger.blood](starter/ledger.blood)，找到带 `// TODO(Step 1)` 注释的 `run_mutex` 函数（可以在它上方添加一个统计成功/失败次数的辅助函数 `count_results`，Step 2 也会复用它）。
+以前用 `try` 接住一次调用的错误，这里 `try { ... }` 把整个代码块的执行结果收进 `Result`。第二次扣款遇到余额不足，`?` 让错误离开闭包，`with_mutex` 会先解锁，外面的 `try` 再把失败保存为 `Result`。于是两条路径都会执行 `release_mutex(move shared)`，最后才把结果简化成布尔值。
 
-### 写什么
+**离开闭包时锁就已经释放了。** `release_mutex` 释放的是当前任务持有的共享句柄。解锁之后，其他任务可以立刻扣款，无须等前一个任务把句柄用完。
+
+### 什么时候可以把账户取回来？
+
+调用方收齐各个任务的结果，分别统计成功和拒绝的笔数。扣款失败已经在任务里转成了 `false`，所以任务本身不会向外传播错误，可以用 `join_ok` 取回布尔值。
 
 ```rust
 priv fn count_results(move tasks: Vec<std.tasks.Task<bool, std.tasks.NoError>>) -> (u64, u64)
@@ -91,7 +81,11 @@ priv fn count_results(move tasks: Vec<std.tasks.Task<bool, std.tasks.NoError>>) 
     }
     (succeeded, rejected)
 }
+```
 
+把两笔扣款放回 `run_mutex`，就能看到共享句柄的完整生命周期。`scope` 最后一个表达式是 `count_results(move tasks)`，它返回的两个数分别绑定给 `succeeded` 和 `rejected`。此时所有子任务都已退出，各自的句柄也已经释放，主任务应该可以拿回整个账户。
+
+```rust
 priv fn run_mutex(initial: u64, amounts: Vec<u64>) -> LedgerReport needs { std.tasks.Tasks } {
     let account = std.sync.Shared.new_mutex(Account { balance: initial, log: [] })
     let (succeeded, rejected) = scope {
@@ -99,7 +93,6 @@ priv fn run_mutex(initial: u64, amounts: Vec<u64>) -> LedgerReport needs { std.t
         for amount in amounts {
             let task = fork {
                 let shared = std.sync.Shared.share(account)
-                // A failed withdrawal leaves the lock before we inspect the result.
                 let result = try {
                     std.sync.Shared.with_mutex(shared) { mut acc => withdraw(mut acc, amount)? }
                 }
@@ -121,44 +114,15 @@ priv fn run_mutex(initial: u64, amounts: Vec<u64>) -> LedgerReport needs { std.t
 }
 ```
 
-### 为什么这样写
+`try_unwrap_mutex` 会消耗传入的句柄。如果还有别的持有者，它无法交出账户，就在 `.Err` 里把句柄退回来。这里把这种情况当作程序错误，先释放退回来的句柄，再用断言指出原来的假设有误。正常取回账户后，`LedgerReport` 把两笔请求的处理结果和账户的最终状态放在一起。开头的例子应当是成功 1 笔、拒绝 1 笔、余额 20 元、明细 1 条。
 
-1. **为什么把“查余额 → 扣款 → 记流水”整个放进 `with_mutex`？**
-   只有在持锁期间把检查（`acc.balance < amount`）和修改（`acc.balance -= amount` + `acc.log.push(amount)`）合成同一个不可打断的临界区，才不会出现“两个任务同时看见余额 100，然后一起扣成负数”的竞态。
-2. **扣款失败不会导致死锁或锁中毒**：
-   当余额不足、`withdraw` 抛出 `InsufficientFunds` 时，`Shared.with_mutex` 会立刻自动释放锁并把错误透传出来；外层用 `try { ... }` 块接住转成 `Result`，后续任务照常拿锁扣款！（注意 Blood 0.0.25 里需要写成 `try { Shared.with_mutex(...) { ... } }` 块形式。）
-3. **为什么 `try_unwrap_mutex` 还要处理 `.Err(shared)` 分支？**
-   因为 `Shared<Mutex<T>>` 是线性值！就算我们确定所有子任务都已经释放了各自的份额、拆箱一定成功，编译器仍要求在 `.Err(shared)` 分支里把退回来的线性 `shared` 妥善消费掉（`Shared.release_mutex(move shared)`），绝不留半点泄漏隐患。
+## 把请求交给唯一持有账户的任务
 
-### 怎么验证
+上一章的两个下载任务都能产生页面，真正写文件的只有一个任务。扣款也能照此安排。让一个任务从始至终持有账户，其他任务只把请求发给它。这样，`withdraw` 依然拿到独占的 `mut acc`，账户本身却无须在任务之间共享。这种按消息逐个处理请求的写法常称为 Actor 模式。
 
-在 `18-mutex/starter` 目录下运行第 1 步的 3 条测试：
+和单向传递页面相比，这里多了一个问题。两笔扣款，一笔成功一笔失败，怎样才能让结果回到各自的调用方？
 
-```sh
-blood test --tag step1
-```
-
-预期 3 条测试全部通过——其中第 3 条测试还在 `Tasks.Deterministic` 下验证了“先扣 150 失败后，下一笔扣 40 照常拿锁成功，余额剩 60”。
-
----
-
-## Step 2：在 `ledger.blood` 实现 `run_actor`——零互斥锁的 Channel 独占账本
-
-现在换一种完全不同的思路：与其让所有任务拿着锁轮流冲进同一块内存，不如**把 `Account` 彻底交给唯一一个“记账员”任务独占**，外面谁也不碰账本，只往 `requests: Channel<TransferReq>` 里递单子！
-
-```text
-客户任务 A ──┐                                  ┌── 收到 req { amount, reply }
-             ├──► requests: Channel<TransferReq> ──► 记账员任务（独占 Account，无锁）
-客户任务 B ──┘                                  └── 往 req.reply 发回 true / false
-```
-
-这正是 Go 社区常说的名言——*“不要通过共享内存来通信，而要通过通信来共享内存”*——在 Blood 里的原汁原味实现！
-
-### 改哪里
-
-打开 [starter/ledger.blood](starter/ledger.blood)，在 `// TODO(Step 2)` 处补充 `TransferReq`、`release_request`、`serve`、`request` 和 `run_actor`。
-
-### 写什么
+让每个请求带上自己的回复地址。这个地址就是容量为 1 的回复通道的发送端。
 
 ```rust
 priv struct TransferReq { amount: u64, reply: std.sync.Sink<bool> }
@@ -178,7 +142,13 @@ priv fn serve(requests: std.sync.Channel<TransferReq>, initial: u64) -> Account 
     }
     acc
 }
+```
 
+`serve` 每次只从 `requests` 取出一笔请求。扣款成功就向该请求的 `reply` 发送 `true`，失败就发送 `false`。客户端收到的是自己这笔的结果，完全不需要知道自己的请求排在第几位。
+
+发送回复并不会消耗发送端。`release_request` 接管整个请求，再释放其中的 `reply`。这一点在客户端也很有用。
+
+```rust
 priv fn request(move tx: std.sync.Sink<TransferReq>, amount: u64) -> bool {
     let reply = std.sync.Channel.new<bool>(1)
     let req = TransferReq { amount, reply: reply.sink() }
@@ -195,7 +165,15 @@ priv fn request(move tx: std.sync.Sink<TransferReq>, amount: u64) -> bool {
         .Err(_) => assert false,
     }
 }
+```
 
+`request` 先为自己创建 `reply`，保留接收用的通道，把发送端随请求交出去。即使账户任务处理得非常快，回复也能在通道里等候。发送请求失败时，`item` 里仍有一份待释放的回复发送端，所以失败分支也要调用 `release_request`。本例要求服务一直工作到所有客户端退出，没收到答复就触发断言。
+
+### 没有扣款请求，服务什么时候退出？
+
+如果服务在等待下一条消息，调用方在等服务返回账户，双方就会一直等下去。用上一章的约定，最后一个请求发送端释放时，服务就知道不会再有消息。
+
+```rust
 priv fn run_actor(initial: u64, amounts: Vec<u64>) -> LedgerReport needs { std.tasks.Tasks } {
     let requests = std.sync.Channel.new<TransferReq>(1)
     let report = scope {
@@ -222,187 +200,65 @@ priv fn run_actor(initial: u64, amounts: Vec<u64>) -> LedgerReport needs { std.t
 }
 ```
 
-### 为什么这样写
+内层 `scope` 等每位客户端收到答复。外层还保留着 `req_tx`，要先释放它，才能等待 `owner` 结束。传入空列表时，没有任何客户端会调用 `send`，也没有任何客户端会释放一份发送端。单靠外层这一对 `sink()` 和 `release` 就能让服务原样交回账户。
 
-1. **在通道里传递“回执通道”**：每个客户任务自己开一条容量为 1 的临时通道 `reply`，把它的发送端 `reply.sink()` 装进 `TransferReq` 发给记账员；记账员改完独占账本后往 `req.reply` 塞回 `true`/`false` 再释放 `req.reply`，客户任务立刻收到结果并释放自己的 `reply`。全程一把锁都没有！
-2. **含线性字段的通道用 `close_drain` 释放**：因为 `TransferReq` 里装了一个线性类型 `Sink<bool>`，普通的 `Channel.release` 没法直接丢弃可能还留在队列里的线性元素，所以 Blood 要求改用 `Channel.close_drain(move requests) { move req => release_request(move req) }`——就算异常退出时队列里还有未处理请求，里面的回执 `Sink` 也会被逐一妥善释放。
-3. **空列表 `amounts = []` 也能优雅退出**：外层 `req_tx` 在嵌套 `scope` 结束后才 `Sink.release(move req_tx)`，哪怕一个客户任务都没起，记账员也会立刻收到 `ChannelClosed` 并把完好无损的初始账本交回来。
+最后的 `close_drain` 消耗请求通道，并为可能剩下的每个请求提供释放办法。请求里含有必须显式释放的 `Sink`，整条消息不能被直接丢弃。
 
-### 怎么验证
+## 这笔账用哪一种写法？
 
-运行第 2 步的 3 条测试：
+```text
+mutex succeeded=1 rejected=1 balance=20 entries=1
+actor succeeded=1 rejected=1 balance=20 entries=1
+```
+
+对于这里只涉及余额和明细的操作，我会选第一种。临界区短，直接调用就能知道扣款结果，也不用为每一笔请求单独准备回复通道。
+
+如果账户已经由一个长期运行的任务维护，调用方需要把扣款和其他指令放到同一队列里处理，第二种组织方式更自然。它省去了业务代码中对账户加锁的步骤，代价是多了一次请求和回复，还要规定服务什么时候停止接收消息。两种方式都让同一账户的扣款依次生效，都没有承诺哪位客户先成功。
+
+## 动手练习
+
+从仓库根目录进入[练习包](starter/)。[ledger.blood](starter/ledger.blood) 已经给出 `withdraw` 和报表结构。两种实现都要调用同一个 `withdraw`。
 
 ```sh
+cd 18-mutex/starter
+blood check
+blood test --list
+blood test --tag step1
+```
+
+起点共 6 条测试，第一组 3 条都失败。先补 `TODO(Step 1)` 的 `run_mutex`，为每个金额创建任务，把句柄放进向量。可以把计数提取成两种实现共用的 `count_results`。再在 `TODO(Step 2)` 补上请求类型、客户端、账户任务和 `run_actor`。
+
+| 输入 | 成功 | 拒绝 | 余额 | 明细条数 |
+|---|---:|---:|---:|---:|
+| 两次扣 80 元 | 1 | 1 | 20 | 1 |
+| 十次扣 20 元 | 5 | 5 | 0 | 5 |
+| 先扣 150 元，再扣 40 元 | 1 | 1 | 60 | 1 |
+| 没有请求 | 0 | 0 | 100 | 0 |
+
+前两行两组都测。第三行用确定性调度验证失败后锁仍然可用，第四行专门检查账户任务能否结束。
+
+```sh
+blood test --tag step1
 blood test --tag step2
 ```
 
-预期 3 条测试全部变绿。
-
----
-
-## Step 3：在 `main.blood` 实现 `demo` 和 `compare`
-
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 3)` 注释的 `demo` 和 `compare` 函数（底部的 `main()` 已写好）。
-
-### 写什么
-
-```rust
-priv fn show_report(label: str, report: LedgerReport) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("$label succeeded=${report.succeeded} rejected=${report.rejected} balance=${report.balance} entries=${report.entries}\n")?
-}
-
-priv fn demo() needs { std.tasks.Tasks, std.sys.Stdio } fails { std.sys.IoError } {
-    show_report("mutex", run_mutex(100, [80, 80]))?
-    show_report("actor", run_actor(100, [80, 80]))?
-}
-
-priv fn check_report(label: str, report: LedgerReport, clients: u64, amount: u64)
-    needs { std.sys.Stdio } fails { std.sys.IoError } {
-    assert report.succeeded + report.rejected == clients
-    assert report.entries == report.succeeded
-    assert report.balance + report.entries * amount == 100
-    assert report.rejected == 0 || report.balance < amount
-    show_report(label, report)?
-}
-
-priv fn compare() needs { std.tasks.Tasks, std.sys.Stdio } fails { std.sys.IoError } {
-    let two: Vec<u64> = [80, 80]
-    let ten = Vec.filled<u64>(10, 20)
-    check_report("mutex_two", run_mutex(100, two), two.len(), 80)?
-    check_report("actor_two", run_actor(100, two), two.len(), 80)?
-    check_report("mutex_ten", run_mutex(100, ten), ten.len(), 20)?
-    check_report("actor_ten", run_actor(100, ten), ten.len(), 20)?
-}
-```
-
-### 怎么验证
-
-在 `18-mutex/starter` 目录下检查并运行两种模式：
+在 [main.blood](starter/main.blood) 的 `TODO(Step 3)` 中，`demo` 打印开头两笔扣款的报表，`compare` 再核对十笔扣款。等额扣款时，余额加上明细条数乘以每笔金额，应当始终等于 100。
 
 ```sh
-blood check
 blood run
 blood run -- compare
-```
-
-预期 `blood run -- compare` 输出：
-
-```text
-mutex_two succeeded=1 rejected=1 balance=20 entries=1
-actor_two succeeded=1 rejected=1 balance=20 entries=1
-mutex_ten succeeded=5 rejected=5 balance=0 entries=5
-actor_ten succeeded=5 rejected=5 balance=0 entries=5
-```
-
----
-
-## 动手实验：用 `./lab.sh` 亲眼看编译器拦下数据竞争与句柄泄漏
-
-回到 `18-mutex/` 章根目录，运行 [lab.sh](lab.sh)：
-
-```sh
-cd ..
-./lab.sh release
-./lab.sh shared_mut
-# 或一次跑完两个：
-./lab.sh
-```
-
-1. **实验一 `release`（[labs/release.bad](labs/release.bad) → [labs/release.fixed](labs/release.fixed)）**：
-   创建 `let s = Shared.new_mutex(100u64)` 却忘了 `Shared.release_mutex(move s)`（或 `try_unwrap_mutex`），编译器直接拒绝：
-   ```text
-   [access] rejected linear_not_consumed: linear value `s` must be consumed before scope exit
-   ```
-2. **实验二 `shared_mut`（[labs/shared_mut.bad](labs/shared_mut.bad) → [labs/shared_mut.fixed](labs/shared_mut.fixed)）**：
-   直接把普通 `Account` 放进 `fork { acc.balance -= 80 }` 里改写，还没等你跑出数据竞争，编译器当场拦截：
-   ```text
-   [access] rejected worker_violation: parallel callbacks can only read captures: pass the data workers need and keep pinned state on the caller. Generic captures and direct fork views must be Shareable; values moved across threads must be Portable
-   ```
-   这一条诊断把 Blood 的并发安全底线交代得清清楚楚：**子任务回调只能只读借用外层变量；想跨任务共享修改，必须显式走 `Shared<Mutex<T>>`、`Atomic<T>` 或 `Channel`！**
-
----
-
-## 什么时候选 `Shared<Mutex<T>>`，什么时候选 Channel 独占账本？
-
-两套方案在这道题里给出了完全一致的正确结果，但工程权衡各有千秋：
-
-| 维度 | `Shared<Mutex<T>>`（互斥锁） | Channel 独占 Actor（消息通信） |
-|---|---|---|
-| 代码量与直觉 | 短小直接，适合简单内存状态与同步事务 | 需要定义请求结构体和回执通道，结构更清晰 |
-| 适用场景 | 临界区极短的内存缓存、连接句柄、计数器、SQLite 连接保护 | 状态机复杂、需要排队限流/批处理/异步驱动多个下游 |
-| 风险点 | 千万别在持锁闭包里做慢网络 I/O，也别嵌套拿两把锁防死锁 | 队列满时发送方会阻塞，需留意通道容量与关闭顺序 |
-
-一条很实用的经验法则：**能把数据拆成互不重叠的块就不共享（第 14–15 章）；必须共享且临界区很短就用 `Shared<Mutex<T>>`；一旦状态变更伴随着复杂调度或天然是流式请求，就换成 Channel 独占 Actor。**
-
----
-
-## 最终验收
-
-回到 `18-mutex/starter/` 目录，跑完所有门禁检查：
-
-```sh
-cd starter
 blood test
 blood check
-blood lint main.blood
-blood lint ledger.blood
-blood lint mutex_tests.blood
+for f in ledger.blood main.blood mutex_tests.blood; do blood lint "$f"; done
 blood build
+diff -u ledger.blood ../solution/ledger.blood
+diff -u main.blood ../solution/main.blood
 ```
 
-6 条测试、lint 与构建全绿后，回到 `18-mutex/` 对比 `starter/` 与 `solution/`：
+在章目录运行 [`./lab.sh shared_mut`](labs/shared_mut.bad)，查看直接修改外部账户时的 `worker_violation`。再运行 [`./lab.sh release`](labs/release.bad)，观察已经离开临界区却漏掉句柄释放时的 `linear_not_consumed`。[`./compare/run.sh starter`](compare/run.sh) 会对照 [Java](compare/Ledger.java)、[Go](compare/ledger.go) 和 [Rust](compare/ledger.rs) 的四份报表。
 
-```sh
-cd ..
-diff -ru starter solution
-```
+### 把第二笔改成 30 元
 
----
+对 `run_mutex(100, [80, 30])` 和 `run_actor(100, [80, 30])` 分别写测试。两笔合起来超过余额，无论先后顺序如何，都应成功一次、拒绝一次，写入一条明细。余额可能是 20 元，也可能是 70 元。这时只用明细条数已经无法校验总额了。试着在报告里加上实际支出总额，让同一条断言能检查这两种情况。
 
-## Java、Go 与 Rust 对照
-
-在 `18-mutex/` 章根目录运行 [compare/run.sh](compare/run.sh)（需要 JDK 17+、Go 与 Rust 2021+），四门语言同时跑通互斥锁和 Actor 两种方案并逐行核对输出：
-
-```sh
-# 用参考答案 solution/ 对照
-./compare/run.sh
-
-# 用你自己写好的 starter/ 对照
-./compare/run.sh starter
-```
-
-- **Java · `synchronized` vs `BlockingQueue`**：
-  [compare/Ledger.java](compare/Ledger.java) 的 `synchronized (account)` 锁对象和受保护的数据其实是分离的——要是另一处代码忘了写 `synchronized` 直接改 `account.balance`，Java 编译器完全不会报错！
-- **Go · `sync.Mutex` vs goroutine + `chan`**：
-  [compare/ledger.go](compare/ledger.go) 同样把 `mu sync.Mutex` 和 `account` 分开声明，靠代码审查或 `go test -race` 运行时检测守住纪律；Actor 版用 `chan TransferReq` 则非常简洁自然。
-- **Rust · `Arc<Mutex<Account>>` vs `mpsc` Actor**：
-  [compare/ledger.rs](compare/ledger.rs) 和 Blood 一样**把数据关进锁的类型里**——不先加锁根本拿不到 `&mut Account`。区别在于 Rust 用 `MutexGuard` RAII 令牌（可能因为 panic 触发锁中毒 `.unwrap()`），而 Blood 用 `with_mutex { mut acc => ... }` 回调闭包自动限定持锁范围，绝不可能把锁句柄一不小心带出临界区或长期攥着不放。
-
-| 对比维度 | Java（`synchronized`） | Go（`sync.Mutex`） | Rust（`Arc<Mutex<T>>`） | Blood 0.0.25（`Shared<Mutex<T>>`） |
-|---|---|---|---|---|
-| 锁和数据的绑定关系 | 松散约定，易漏加锁 | 松散约定，靠 `-race` 兜底 | 类型系统强绑定 | 类型系统强绑定 |
-| 怎么保证解锁？ | `synchronized` 块自动解 | `defer mu.Unlock()` | `MutexGuard` 离开作用域 drop | `with_mutex { ... }` 闭包退出/失败自动解 |
-| 无锁直改共享变量 | 能编过（运行时竞态） | 能编过（运行时竞态） | 编译报错 | 编译报错（`worker_violation`） |
-
----
-
-## 课后挑战
-
-做完主流程后，可以在 `starter/` 里尝试下面三个练习：
-
-1. **给 `Account` 加上存款操作**：给 `TransferReq` 改成枚举（`Deposit(u64)` / `Withdraw(u64)`），让 Actor 同时支持并发存钱和取钱，在 `mutex_tests.blood` 写一条测试验证最终余额守恒。
-2. **用 `try_with_mutex` 实现“抢不到锁就立刻放弃”**：查一下 `blood show std.sync.Shared.try_with_mutex`，想想什么业务场景（如定时巡检、防重复刷新缓存）宁愿直接跳过也不想排队等锁？
-3. **想想“锁里千万别发 HTTP 请求”**：假设每次扣款后都要通知一个耗时 200 ms 的外部短信服务——如果你把短信调用塞进 `with_mutex` 闭包里，10 个并发用户下单会花多久？如果改到解锁之后再发通知呢？（[第 20 章](../20-bookstore/)终极实战里我们会亲手落地这条最佳实践！）
-
-如果想翻看本机 `Mutex` 与 `Shared` 的全部方法，可以在 `starter/` 目录运行：
-
-```sh
-blood show std.sync.Mutex
-blood show std.sync.Shared
-```
-
----
-
-现在我们守住了并发共享数据的一致性。可如果并发请求里某个下游突然**卡死不回包**，我们怎么在截止时间一到就果断取消、同时把临时文件和后台任务打扫干净？[第 19 章](../19-timeout/)就来攻克**超时、取消与竞争**。
+[上一章 · Channel 与背压](../17-channel/) · [目录](../README.md#章节目录) · [下一章 · 超时、取消与竞争](../19-timeout/)

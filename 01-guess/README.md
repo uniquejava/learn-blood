@@ -1,70 +1,41 @@
 # 01 · 猜数字
 
-[目录](../README.md#章节目录) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../02-grades/)
+[目录](../README.md#章节目录) · [动手练习](#动手练习) · [下一章](../02-grades/)
 
-这一章我们用不到 50 行代码写一个终端猜数字游戏，在实战中认识 Blood 的函数、`if` 表达式、循环读输入、`Option` 兜底以及 `needs` / `fails` 声明。
+我们用 Blood 写一个猜数字的游戏。程序从 1 到 16 中随机选一个整数。你每猜一次，它就告诉你猜大了还是猜小了，直到你猜中为止。
 
-## 先看成品效果
-
-游戏启动后，程序会从 1 到 16 之间随机抽一个秘密数字，然后不断请你输入猜测。下面是一局答案恰好为 `7` 的真实对话：
+下面是程序运行时的一段对话。
 
 ```text
-猜一个数（1 到 16）> 17
-请输入 1 到 16 的整数
-猜一个数（1 到 16）> abc
-请输入 1 到 16 的整数
+猜一个数（1 到 16）> 8
+大了
 猜一个数（1 到 16）> 6
 小了
 猜一个数（1 到 16）> 7
 猜对了
 ```
 
-输入越界的 `17` 或乱输入的 `abc` 时，程序都不会崩溃，而是友好地给出范围提示并让你继续猜；如果想中途退出，在空提示符处按 `Ctrl+D` 即可。
+游戏的主循环很简单，读入一个数，跟答案比较，再打印结果。我们从中间那一步写起。它只需要两个整数，既不用访问终端，也不用生成随机数。
 
-想提前试玩成品？可以先在 `solution/` 里跑一遍：
+## 一次猜测
 
-```sh
-cd 01-guess/solution
-blood run
+```rust
+priv fn hint(guess: u64, secret: u64) -> str {
+    if guess < secret { "小了" }
+    else if guess > secret { "大了" }
+    else { "猜对了" }
+}
 ```
 
-玩完记得回到 `01-guess/`，我们正式从 `starter/` 起步，一步步把它亲手写出来。
+`hint(8, 7)` 返回 `"大了"`。这个函数没有一处写了 `return`。
 
----
+在 Java 里，`if` 决定执行哪条语句。在 Blood 里，它还可以像 Java 的条件表达式 `a ? b : c` 那样产生一个值。这里三个分支的值都是字符串，整个 `if` 表达式又恰好是函数体的最后一个表达式，它的值就成了函数的返回值。
 
-## 准备工作：进入 `starter/` 确认起点
+函数签名说明了输入和返回值的类型。`priv fn` 声明了一个私有函数，接收两个 `u64`（64 位无符号整数），`-> str` 指明它返回一个字符串。
 
-打开 [starter/](starter/) 目录，里面已经放好了两个文件：
+把开头的三次猜测分别传给 `hint`，就能得到那三句提示。可要是第一回猜的是 17，`hint(17, 7)` 也会返回「大了」。这条提示毫无用处。哪怕不知道答案，我们也知道 17 比所有可能的答案都大。
 
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson01`、入口 `lesson01.main` 和工具链版本 `0.0.25`。
-- [starter/main.blood](starter/main.blood)：源码骨架，已经搭好了函数签名、`TODO(Step N)` 注释和 4 条分步引导测试。
-
-先进入 `starter/`，确认初始环境是通的：
-
-```sh
-cd 01-guess/starter
-blood check
-blood test --list
-```
-
-你会看到 `ok: check`，以及列出的 4 条测试：
-
-- `@tag("step1")`：`compare with a known secret`、`range check comes first`
-- `@tag("step2")`：`read one guess per line including the final unterminated line`、`invalid input and blank line fall back to zero`
-
-接下来我们按 **Step 1 → Step 2 → Step 3** 的顺序把 `starter/main.blood` 里的 `TODO` 逐个补全；每完成一步就跑对应的 `--tag stepN` 测试验证。**提示**：动手前先跑一次 `blood test --tag step1` 看到红灯是正常的（因为函数里还是占位代码），写完代码再跑变绿才算过关。如果中途卡壳，随时可以对照 [solution/main.blood](solution/main.blood)。
-
----
-
-## Step 1：实现 `hint`——判断越界、偏小、偏大与猜对
-
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 1)` 注释的 `hint` 函数。
-
-### 写什么
-
-把 `hint` 的函数体替换成下面这段代码：
+在比较之前，先把超出范围的猜测排除掉。
 
 ```rust
 priv fn hint(guess: u64, secret: u64) -> str {
@@ -75,38 +46,31 @@ priv fn hint(guess: u64, secret: u64) -> str {
 }
 ```
 
-### 为什么这样写
+现在 `hint` 可以处理任何一个 `u64`。接下来得从标准输入里读出这么一个数。
 
-1. **可见性修饰符 `priv`**：Blood 要求函数明确声明可见性。`priv` 表示它只在当前包内部可见（同包内的 `test` 和 `main` 都能调用），对外暴露的入口才需要写 `pub`。
-2. **无符号整数 `u64` 与字符串 `str`**：`guess` 和 `secret` 都是 64 位无符号整数（最小值是 `0`，没有负数）。
-3. **`if / else` 是表达式**：Blood 里的 `if` 分支本身就会求值并作为函数的返回值，所以每个分支末尾既不需要写 `return`，也**不要加分号 `;`**（加上分号就变成了语句，而不是返回值）。
-4. **越界检查必须写在第一行**：注意 `0` 同样满足 `0 < secret`。如果把 `guess < secret` 放在前面，`0` 就会被误判成 `"小了"`；把 `guess < 1 || guess > 16` 放在最前面，就能先把所有合法区间外的数字拦住。
+## 从一行文本到一个整数
 
-### 怎么验证
+终端送来的是一行文本。假定这一行已经保存在 `text` 里，下面的 `let` 把转换结果命名为 `guess`。
 
-在 `01-guess/starter` 目录下运行第 1 步的专属测试：
-
-```sh
-blood test --tag step1
+```rust
+let guess = std.num.parse_u64(text.trim()) ?? 0
 ```
 
-预期会看到 2 条测试全部通过（`passed=2 failed=0`）。
+输入 `"8\n"` 时，`trim()` 去掉换行符，`parse_u64` 把剩下的 `"8"` 解析成整数 8。Blood 能从右侧的表达式推断出 `guess` 的类型。
 
-> **常见小坑**
-> - 如果你手滑把分支末尾加上了 `;`，`blood test` 会报类型不匹配（期望 `str`，实际得到了 `()`）。去掉分号即可。
-> - 不妨故意把测试或代码改错一次（比如把 `"小了"` 改成 `"太小了"`）再跑一遍 `blood test --tag step1`，看看 Blood 是如何把期望值和实际值打印出来帮你定位的，看完再改回 `"小了"`。
+如果输入的是 `"abc\n"`，解析就会失败。用 Java 写这段代码，我们大概会捕获 `NumberFormatException`，打印一条提示，然后开始下一轮。这里已经有一个函数知道该打印什么了。只要把 0 传给 `hint`，就能得到「请输入 1 到 16 的整数」。
 
----
+这正是 `?? 0` 的作用。`parse_u64` 遇到格式错误或整数溢出时，表达式取值为 0。这样写的代价是，等到 `hint` 收到 0 时，已经无从知道用户输入的是 `0`、`abc` 还是空行。只要三者得到的提示相同，这个取舍就很合算。
 
-## Step 2：实现 `read_guess`——逐字节读一行并安全转成数字
+这样处理的前提是程序确实读到了一行。假如把几次猜测写进文件，用它作为程序的标准输入，最后一行猜错了，程序就没有下一次猜测可读了。
 
-### 改哪里
+如果把「没有下一行」也当作 0，程序就会不断提示重新输入，再读时又遇到文件末尾。我们需要一种能让循环停下来的返回值。
 
-继续打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 2)` 注释的 `read_guess` 函数。
+## 空行和文件末尾
 
-### 写什么
+Java 的 `BufferedReader.readLine()` 对此有个很实用的约定。读到空行返回 `""`，没有下一行才返回 `null`。即使最后一行没有换行符，它也会先把这一行交给调用方。
 
-把 `read_guess` 的函数体补全为：
+我们希望 `read_guess()` 保留这个区别，只是把每行文字换成解析后的整数。于是它的返回类型从设想中的 `u64` 变成了 `Option<u64>`。读到一行就返回 `.Some(guess)`，没有下一行才返回 `.None`。前导点是简写，编译器从返回类型就能确定这两个变体属于 `Option`。
 
 ```rust
 priv fn read_guess() -> Option<u64> needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -120,45 +84,35 @@ priv fn read_guess() -> Option<u64> needs { std.sys.Stdio } fails { std.sys.IoEr
 }
 ```
 
-### 为什么这样写
+`Bytes.new()` 创建一个空的字节缓冲区。循环把读到的字节追加进去，直到读到换行符或输入结束。只有缓冲区里一个字节也没有，函数才会返回 `.None`。
 
-1. **能力 `needs` 与错误 `fails` 写在 `-> Option<u64>` 后面**：
-   - `needs { std.sys.Stdio }` 表示这个函数要读写标准输入输出；
-   - `fails { std.sys.IoError }` 表示底层 I/O 出错时会把 `IoError` 向上抛出。
-   把副作用和失败路径直接写在函数签名上，调用方一眼就能看清它依赖什么、可能怎么失败。
-2. **显式可变借用 `mut line`**：`read_in_max(mut line, 1)` 会往 `line` 缓冲区里追加字节，因此除了函数定义处外，**普通函数调用点也必须写出 `mut`**。末尾的 `?` 表示：如果底层读取发生 I/O 错误，立刻把错误向上交给调用方处理。
-3. **为什么要区分“空行 / 乱输”和“EOF（文件结束）”**：
-   - 玩家直接敲回车时，缓冲区里至少有一个 `'\n'` 字节，`line.is_empty()` 为 `false`；
-   - 玩家输入 `abc` 时，`parse_u64("abc")` 会失败，后面的 `?? 0` 会接住失败并把它折算成 `0`——正好落进 Step 1 的 `"请输入 1 到 16 的整数"` 范围里，游戏可以继续；
-   - 只有真正遇到输入流结束（例如终端按下 `Ctrl+D`），一个字节都没读到，`line.is_empty()` 才为 `true`，这时返回 `.None` 通知主循环退出。
-4. **`Option<u64>` 的 `.Some(...)` 与 `.None`**：Blood 枚举变体在目标类型已知时可以直接用点号简写（`.Some(...)`、`.None`），不用写冗长的前缀。
+和 `hint` 相比，函数签名在返回类型后面多出了两项。用 Java 写一个承担相同职责的方法，签名大概是 `OptionalLong readGuess(BufferedReader in) throws IOException`。对照着看，最显眼的差别是 Blood 这边的参数列表空了。
 
-### 怎么验证
+输入源的依赖写在了 `needs { std.sys.Stdio }` 里。`read_guess` 需要标准输入输出服务，具体由谁提供，留给调用环境决定。稍后我们就能用同一个函数从终端和内存里读取数据。
 
-运行第 2 步的引导测试：
+`fails { std.sys.IoError }` 和 `throws IOException` 类似，声明读取本身可能失败。Blood 还要求在调用处表明如何处理失败。这里 `read_in_max(mut line, 1)` 后面跟着一个 `?`，读取成功就拿到字节数，失败就立刻把错误从 `read_guess` 传出去。
 
-```sh
-blood test --tag step2
-```
+为什么读取用 `?`，后面两次转换却都用 `??`？即使这一行的内容有问题，下一行仍然可能是有效的猜测。于是 `line.to_str() ?? ""` 把无效的 UTF-8 当作空字符串，解析失败再用 0 代替。要是输入流本身出了故障，换个数字也无济于事，错误就交给调用方处理。
 
-预期 2 条测试全部通过。你可以顺便看一眼 `starter/main.blood` 末尾这两个测试的写法：它们用 `provide { std.sys.Stdio.Capture } { ... }` 把真实键盘替换成了内存输入流，喂入 `"8\n12"` 和 `"abc\n\n7"` 来自动测试，根本不用人工敲键盘。
+### 最后一个 7 会不会丢？
 
----
+把刚才的输入缩短到最后两次猜测，写成 `"6\n7"`。注意 7 后面没有换行符。
 
-## Step 3：实现 `main`——生成随机答案并串起主循环
+`read_in_max(mut line, 1)` 每次向缓冲区追加至多一个字节，返回本次追加的字节数。`mut line` 表示把 `line` 可变地借给这个函数。Blood 要求在调用处也标出 `mut`，读代码时就能看出哪个参数可能被修改。
 
-### 改哪里
+第一次调用 `read_guess()`，读到换行符就跳出循环，留下 7 等下次再读。每次只读一个字节的好处就在这里。若一次读进了整段 `"6\n7"`，函数就得想办法把多读的 7 保存到下次调用。
 
-在 [starter/main.blood](starter/main.blood) 中找到带 `// TODO(Step 3)` 注释的 `main` 函数。
+第二次调用，先读到 7，再读时返回了 0。这里有两个不同的长度。**最后一次读取的字节数是 0，缓冲区的长度却是 1。** 所以循环结束后，`line.is_empty()` 为假，函数照常返回 `.Some(7)`。到第三次调用，缓冲区才是空的。
 
-### 写什么
+同一个判断也处理了空行。只含换行符的缓冲区长度仍是 1，等 `trim()` 把它变成空字符串时，我们已经知道这次确实读到了一行。
 
-把 `main` 补全如下：
+## 把游戏跑起来
+
+先沿用开头那局的答案 7。程序从公开的 `main` 函数开始执行。它要向终端写提示，也要调用 `read_guess`，这两件事需要同一个 `Stdio` 服务，都可能产生 `IoError`。
 
 ```rust
-pub fn main() needs { std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
-    // 一个字节有 256 种取值，每个答案正好对应 16 种。
-    let secret = std.sys.Random.bytes(1)?[0].to_u64() % 16 + 1
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let secret: u64 = 7
     while true {
         std.sys.Stdio.write_out("猜一个数（1 到 16）> ")?
         let .Some(guess) = read_guess()? else { return }
@@ -168,84 +122,130 @@ pub fn main() needs { std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, s
 }
 ```
 
-### 为什么这样写
+循环中间那行 `let` 同时处理了两种可能中断游戏的情况。
 
-1. **为什么随机数写 `% 16 + 1`**：`Random.bytes(1)?[0]` 取出一个 `0..=255` 的随机字节（共 256 种等概率取值）。因为 `256 / 16 = 16` 恰好整除，对 16 取余会均匀得到 `0` 到 `15`，再加 `1` 就是均匀的 `1` 到 `16`（不会像 `% 10` 那样存在取模偏差）。把它放在 `while true` 外面，确保一局内答案固定不变。
-2. **`let ... else` 守卫解构**：
-   ```rust
-   let .Some(guess) = read_guess()? else { return }
-   ```
-   这一行干了两件事：先用 `?` 处理掉可能发生的 `IoError`，再用模式匹配拆开 `Option<u64>`。如果是 `.Some(guess)`，就把值绑给 `guess` 继续往下走；如果是 `.None`（玩家按了 `Ctrl+D`），立刻执行 `else { return }` 结束游戏。
-3. **字符串插值 `"${...}"`**：可以在字符串里直接嵌入任意表达式，比如 `"${hint(guess, secret)}\n"`。
-4. **注意 `main` 上的 `needs`**：`main` 自己用到了 `Stdio` 和 `Random`，也调用了同样需要 `Stdio` 的 `read_guess()`，因此签名声明 `needs { std.sys.Stdio, std.sys.Random }`。运行 `blood run` 时，运行时会自动注入真实宿主环境。
+```rust
+let .Some(guess) = read_guess()? else { return }
+```
 
-### 怎么验证
+右边的 `?` 先处理读取失败。只有调用成功，返回的 `Option` 才会参与左边的模式匹配。`let ... else` 在匹配成功时把里面的数绑定给 `guess`，遇到 `.None` 则执行 `return`，正常结束游戏。
 
-先检查类型和签名，再亲自启动玩一局：
+如果输入 `abc`，得到的是 `.Some(0)`，匹配照样成功。下一行的 `${hint(guess, secret)}` 会把 `hint(0, 7)` 返回的范围提示插入字符串。再输入 8、6、7，就能看到开头那段对话。最后一次先输出「猜对了」，随即退出，无须再读一次来确认输入是否结束。
+
+### 每局换一个答案
+
+到目前为止，程序每次运行的答案都是 7。把入口的前两行换成下面的写法，循环可以原样保留。
+
+```rust
+pub fn main() needs { std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let secret = std.sys.Random.bytes(1)?[0].to_u64() % 16 + 1
+```
+
+获取随机字节需要 `std.sys.Random`，还可能产生 `std.os.Errno`。和刚才的版本相比，`main` 的签名恰好多了一项依赖和一种错误。`hint` 和 `read_guess` 都不受影响。
+
+这里选 16 有个方便之处。一个随机字节有 256 种取值，取出这个字节并转成 `u64` 后，对 16 取余再加 1，每个答案恰好对应 16 种取值。如果把上限改成 10，照搬同一个公式，答案 1 到 6 就会各比 7 到 10 多一种取法。
+
+## 怎样验证空行不会打断游戏？
+
+回到答案为 7 的那一局。如果玩家在 8 和 6 之间多按了一次回车，游戏应该给出范围提示，接着读 6。要验证这一点，先看 `read_guess` 交给循环的是 `.Some(0)` 还是 `.None`。单独测试这个函数，连随机数都不需要生成。
+
+这次让测试提供输入，最后的 7 仍然不带换行符。Java 测试通常会给方法传入一个包装了 `StringReader` 的 `BufferedReader`。在 Blood 里，`read_guess` 已经用 `needs` 声明了依赖，测试就可以用 `provide` 为它选择一个在内存中工作的实现。
+
+```rust
+test "blank line and final guess" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("8\n\n6\n7")
+        assert read_guess()? == .Some(8)
+        assert read_guess()? == .Some(0)
+        assert read_guess()? == .Some(6)
+        assert read_guess()? == .Some(7)
+        assert read_guess()? == .None
+    }
+}
+```
+
+`test` 后的字符串是测试名，`assert` 检查每次读取的结果。在 `provide` 的范围内，`Stdio.Capture` 用一段内存模拟终端，`feed_text` 写进去的内容就是 `read_guess` 的输入。测试中的 `?` 会让读取错误直接导致测试失败。读到文件末尾则是正常结果，最后一条断言检查的正是这个结果。
+
+把这段输入交给答案为 7 的游戏，和开头那局相比，输出只会多一句「请输入 1 到 16 的整数」。如果把空行误当成输入结束，游戏就会在第一次回答「大了」之后退出。
+
+## 动手练习
+
+使用 [Blood 0.0.25](../README.md#快速上手)。从 `learn-blood` 根目录进入[练习包](starter/)，只修改 [starter/main.blood](starter/main.blood)。
+
+```sh
+cd 01-guess/starter
+blood check
+blood test --list
+blood test --tag step1
+```
+
+起点能通过静态检查，列出 4 条测试。`hint` 暂时返回空字符串，所以最后一条命令选中的 2 条测试都会失败。
+
+### 实现两个函数
+
+| 位置 | 验收条件 | 命令 |
+|---|---|---|
+| `TODO(Step 1)` · `hint` | 答案为 7 时，0 和 17 越界，1 和 16 参与比较，7 命中 | `blood test --tag step1` |
+| `TODO(Step 2)` · `read_guess` | `"8\n12"` 保留最后的 12，`"abc\n\n7"` 依次得到 0、0、7，之后才是 `.None` | `blood test --tag step2` |
+
+每组各 2 条。此时即使 `main` 还是空的，4 条测试也能全部通过。
+
+### 用固定输入验证入口
+
+在 `TODO(Step 3)` 处补全主循环。先用 `let secret: u64 = 7` 固定答案，分别覆盖猜中和输入耗尽两条退出路径。
 
 ```sh
 blood check
-blood run
+printf '8\n6\n7' | blood run
+printf '6' | blood run
 ```
 
-依次输入 `17`、`abc`，再根据提示二分猜中答案；接着再跑一次 `blood run`，在空提示符处按 `Ctrl+D` 确认也能安静退出。
+第一条管道应依次输出「大了」「小了」「猜对了」，猜中后不再输出提示符。第二条管道应输出「小了」，再打印一次提示符，然后因 EOF 退出。主循环在读取之前就写了提示符，所以这两次运行的末尾不同。
 
----
-
-## 最终验收
-
-四项门禁全部通过，说明你的第 1 章已经圆满完成：
+恢复随机答案，再跑一次完整检查。
 
 ```sh
+printf '17\nabc\n' | blood run
 blood test
 blood check
 blood lint main.blood
 blood build
 ```
 
-你还可以用 `diff` 检查一下自己的代码和参考答案有什么差别（注意注释差异属于正常现象）：
+无论答案是多少，前两行都应得到范围提示，随后读到 EOF。4 条测试、静态检查、lint 和构建应全部通过。
 
-```sh
-diff -u main.blood ../solution/main.blood
-```
+用 `diff -u main.blood ../solution/main.blood` 对照[参考实现](solution/main.blood)时，保留练习包的分步标签和测试。参考实现只有 3 条测试，没有分步标签，也少了单独验证非法输入和空行的那一条。
 
----
+## 进一步验证
 
-## Java / Rust 对照
+### 把解析错误传播出去，会影响谁？
 
-把核心判断函数 `hint` 放在三种语言里对照一下：
-
-```java
-// Java
-static String hint(long guess, long secret) {
-    if (guess < 1 || guess > 16) return "请输入 1 到 16 的整数";
-    if (guess < secret) return "小了";
-    if (guess > secret) return "大了";
-    return "猜对了";
-}
-```
+把 `read_guess` 的最后一行临时改为下面的写法。
 
 ```rust
-// Rust
-fn hint(guess: u64, secret: u64) -> &'static str {
-    if !(1..=16).contains(&guess) { "请输入 1 到 16 的整数" }
-    else if guess < secret { "小了" }
-    else if guess > secret { "大了" }
-    else { "猜对了" }
+.Some(std.num.parse_u64(text.trim())?)
+```
+
+运行 `blood check`，会看到 `unhandled_failure`。`read_guess` 只声明了 `std.sys.IoError`，而 `parse_u64` 还可能产生 `std.Malformed` 和 `std.Overflow`。
+
+试着把这两种错误加进 `read_guess` 的 `fails`，再检查一次。报错位置会移到 `main` 的 `read_guess()?`。如果一路传播到入口，输入 `abc` 就会让程序退出。要保留输错后继续猜的行为，就得在某一层处理解析错误。做完实验后恢复原来的签名和 `?? 0`。
+
+### 猜中之后还会多读一行吗？
+
+把循环提取到 `play(secret: u64)`，让 `main` 只负责生成答案并调用 `play(secret)?`。这样 `play` 只需要 `std.sys.Stdio`，测试也就可以固定答案，直接检查循环退出时的输入和输出。
+
+```rust
+test "stop at the winning guess" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("7\n12\n")
+        play(7)?
+        assert std.sys.Stdio.Capture.stdin_left() == 3
+        let output = std.sys.Stdio.Capture.stdout_text()?
+        assert output == "猜一个数（1 到 16）> 猜对了\n"
+    }
 }
 ```
 
-- **整数符号**：Java 没有原生无符号整数，`long` 可以是负数；Blood 的 `u64` 与 Rust `u64` 一样无符号（最小值是 `0`），做减法前要格外留心下溢。
-- **能力与异常**：Java 靠 `throws` 声明受检异常但不会在签名里列出“读写了终端”；Blood 把 `needs { std.sys.Stdio }` 和 `fails { std.sys.IoError }` 一并写进签名，而玩家输错数字这种常见分支则交给 `Option` + `?? 0` 平滑处理。
+`stdin_left()` 返回未消费的字节数。猜中后应完整留下 `"12\n"`。试着在猜中后的 `return` 前插入 `let ignored = read_guess()?`，再运行 `blood test`。输出文本没变，第一条断言却会报 `0 != 3`。只检查标准输出，就会漏掉这次多余的读取。删掉多余的调用，确认测试重新通过。
 
----
-
-## 课后挑战
-
-做完主流程后，试着直接在 `starter/main.blood` 上挑战两个小升级：
-
-1. **统计有效猜测次数**：在猜对的提示里加上“共猜了 N 次”。要求先输入 `abc` 或 `17` 时**不计入**次数，只有 `1..=16` 之间的有效猜测才累加。
-   - **自测**：启动 `blood run`，先输 `abc`、再输 `17`，然后猜中，确认统计次数只算有效猜测。
-2. **增加“差一点”提示**：修改 `hint`——当 `secret == 7` 时，猜 `6` 和 `8` 都返回 `"差一点"`，`7` 依然返回 `"猜对了"`。
-   - **提示**：别忘了 `u64` 是无符号数，计算差值前先比较 `guess` 和 `secret` 的大小，避免 `6 - 7` 发生下溢。
-   - **自测**：顺手更新 `starter/main.blood` 末尾的 `step1` 测试并运行 `blood test --tag step1` 验证！
+[目录](../README.md#章节目录) · [下一章 · 学生成绩](../02-grades/)

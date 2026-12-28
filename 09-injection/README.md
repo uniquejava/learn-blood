@@ -1,65 +1,244 @@
 # 09 · 给同一本书换运费
 
-[目录](../README.md#章节目录) · [上一章](../08-download/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../10-option-result/)
+[目录](../README.md#章节目录) · [上一章](../08-download/) · [完整示例](#完整示例) · [动手练习](#动手练习) · [下一章](../10-option-result/)
 
-哪怕你不靠任何第三方容器框架，Blood 本身的 `service`、`layer`、`needs` 和 `provide` 就能把依赖注入做得干脆利落（前面几章的测试里我们已经用过 `provide` 替换内存文件系统或测试桩，不过这一章会从零讲起，单独读也完全能看懂）。这一章我们用“给同一本书切换普通运费、包邮和加急费”的结账例子，亲手搭建一套可替换、可组合、在编译期就能查出漏配的依赖装配系统。
+网上书店有本书卖 40 元。店里满 100 元包邮，不满 100 元收 6 元运费。
 
-## 先看成品效果
-
-假设一本书定价 4000 分（全章金额统一以分为单位），普通配送在未满 10000 分时收 600 分运费，满 10000 分自动免运费；包邮配送则一律免运费。运行成品程序会用同一套 `receipt(2)` 结算逻辑，依次输出两笔买 2 本书的订单：
+两位顾客各买了两本，第二位结账时用了张包邮券。来看看他们的收据。
 
 ```text
-普通订单：共 2 本，实付 8600 分
-包邮订单：共 2 本，实付 8000 分
+普通订单：共 2 本，实付 86 元
+包邮订单：共 2 本，实付 80 元
 ```
 
-要是把 `main.blood` 里的两处 `receipt(2)` 都改成 `receipt(3)` 再跑一遍，两行就都会变成 `12000 分`——因为买 3 本小计 12000 分，已经踩过普通配送满 10000 分自动包邮的门槛。为了把注意力集中在依赖装配上，这一章只算一种书、数量也取较小的正整数，暂不操心库存和金额溢出。
+第二位顾客省了 6 元运费。可生成收据时，程序两次调用的都是 `receipt(2)`，连个表示「用了券」的参数都没有。
 
-想提前试玩成品？可以先在 `solution/` 里跑一遍：
+**同样一行代码，怎么打出了两个不同的金额？**
 
-```sh
-cd 09-injection/solution
-blood run
-```
+## 先算一笔普通订单
 
-看完效果记得回到 `09-injection/`，我们从 `starter/` 起步，一步步亲手实现它。
-
----
-
-## 准备工作：认识目录结构并确认起点
-
-打开 [starter/](starter/) 目录，里面已经放好了三个文件：
-
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson09`、入口 `lesson09.main` 和工具链版本 `0.0.25`。
-- [starter/main.blood](starter/main.blood)：源码骨架，**已经提前保留好了两个服务契约 `Catalog`、`Shipping` 以及两个依赖别名 `CheckoutNeeds`、`Store`**，下面留出了 `TODO(Step 1)`、`TODO(Step 2)` 和 `TODO(Step 3)` 待你补全。
-- [starter/checkout_tests.blood](starter/checkout_tests.blood)：独立测试文件，里面不仅有按步骤打好 `@tag` 的 7 条单元测试，还提前放好了测试专用价格目录 `Catalog.Fixture`（单价 5000 分）以及加急运费装饰层 `Shipping.Express`。
-
-> **速览前置概念**：在[第 04 章](../04-todo/)我们学过，只要同目录下的多个 `.blood` 文件顶部都声明相同的 `namespace lesson09`，它们就会共享彼此的 `pub` 和同包可见定义，不用额外写 `import`。
-
-先进入 `starter/`，确认初始环境是通的：
-
-```sh
-cd 09-injection/starter
-blood check
-blood test --list
-```
-
-你会看到 `ok: check`，以及列出的 7 条测试：
-
-- `@tag("step1")`：`standard shipping changes at the exact threshold`、`store price and free shipping layers`
-- `@tag("step2")`：`subtotal only needs a catalog`、`swap only the catalog to hit the threshold`、`one checkout function supports both shipping policies`、`express wraps the existing shipping rule`、`receipt formats quantity and total`
-
-> **动手前先跑一次 `blood test --tag step1` 看到红灯是正常的，写完代码再跑变绿才算过关。**
-
-如果中途卡壳，随时可以对照 [solution/main.blood](solution/main.blood)。
-
----
-
-## Step 1：实现 `Catalog.Store`、`Shipping.Standard` 和 `Shipping.Free`
-
-先看一眼 [starter/main.blood](starter/main.blood) 顶部已经为你准备好的两个服务契约：
+先算算没用券的顾客要付多少钱。这个例子里的书价和运费都是整数，代码里直接用元来算。
 
 ```rust
+priv fn total(quantity: u64) -> u64 {
+    let amount = 40 * quantity
+    let fee = if amount >= 100 { 0 } else { 6 }
+    amount + fee
+}
+```
+
+买两本书要 80 元，加上 6 元运费，一共付 86 元。买三本就满 100 元了，只付 120 元书款。
+
+要支持包邮券，给 `total` 加一个 `free_shipping: bool` 参数就能解决。如果书店永远只有这两种情况，我会选这个写法。
+
+下个月，会员可以享受运费减半的优惠，所有顾客还可以加 2 元选加急配送。这两条规则可以叠加。给 `total` 再添两个布尔参数，连「先打折还是先加急」也要由结账函数来决定。
+
+回看 `total` 的最后一行，无论哪两条规则叠加，**实付金额始终等于小计加运费**。能不能保留这个公式，把会变的运费算法单独写出来？
+
+## 谁来算运费？
+
+结账时，`total` 已经算出了 80 元的书款。要算出实付金额，它只差一个数。我们把这项计算交给运费服务 `Shipping`，用 `service` 声明它提供的操作 `fee`。调用方传入书款，服务返回运费。
+
+```rust
+pub service Shipping {
+    fn fee(subtotal: u64) -> u64
+}
+```
+
+留意 `fee` 这一行，写到返回类型就结束了。这里的 `service` 类似 Java 的 `interface` 或 Rust 的 `trait`，先约定调用方式，具体怎么算还没定。
+
+两张收据对应两套运费规则，可以各写成一个 `layer`，为同一个 `fee` 提供不同的实现。先把 `total` 里那条满额包邮的规则搬过来。
+
+```rust
+pub layer Shipping.Standard: Shipping {
+    fn fee(subtotal: u64) -> u64 {
+        if subtotal >= 100 { 0 } else { 6 }
+    }
+}
+```
+
+把第一行读成「`Shipping.Standard` 实现了 `Shipping`」。冒号左边是这套实现的名字，右边是它遵守的服务契约。这里的关系类似 Java 的 `class Standard implements Shipping`，也类似 Rust 的 `impl Shipping for Standard`。
+
+用了包邮券，运费就与书款无关了。冒号右边仍然是 `Shipping`，左边换成 `Shipping.Free`，这次让 `fee` 直接返回 0。
+
+```rust
+pub layer Shipping.Free: Shipping {
+    fn fee(subtotal: u64) -> u64 { 0 }
+}
+```
+
+### 谁来选这笔订单的运费规则？
+
+处理订单时，调用方已经知道顾客有没有用券，可以在调用 `total` 之前选好运费规则。这样 `total` 只管按选定的规则计算运费。
+
+在返回类型后面加上 `needs { Shipping }`，意思是「调用这个函数时，得有一套可用的运费规则」。
+
+```rust
+priv fn total(quantity: u64) -> u64 needs { Shipping } {
+    let amount = 40 * quantity
+    amount + Shipping.fee(amount)
+}
+```
+
+为什么大括号里写的是 `Shipping`？因为 `total` 只要求能调用 `fee`，两种配送规则都满足这个要求。
+
+在 Java 里，可以把选好的 `Shipping` 实例传给结账对象的构造器。在 Blood 里，调用方用 `provide` 为一段代码选好实现，再调用 `total(2)`。
+
+下面让两位顾客依次结账。看第一处 `provide` 后面的两对大括号。第一对选定普通配送，第二对圈出这个选择生效的范围。
+
+```rust
+test "two orders" {
+    provide { Shipping.Standard } {
+        assert total(2) == 86
+    }
+    provide { Shipping.Free } {
+        assert total(2) == 80
+    }
+}
+```
+
+第一笔订单里，`total` 调用 `Shipping.fee(80)` 时，执行的是 `Shipping.Standard` 里的 `fee`，收 6 元运费。第二笔订单换成 `Shipping.Free`，同样的调用返回 0。
+
+这就是**依赖注入**。`total` 用 `needs { Shipping }` 声明自己依赖什么，调用方用 `provide` 指定这笔订单用哪一种实现。这里假定调用方已经核实了包邮券，`Shipping.Free` 只负责计算优惠后的运费。
+
+如果两位顾客都买三本，用券还能省下这 6 元吗？
+
+这次两人都付 120 元。即使不用券，买三本也够包邮了。这就是为什么刚才的测试要选两本。
+
+## 刚好买满 100 元，怎么算运费？
+
+如果把 `>= 100` 写成了 `> 100`，刚才两本、三本的例子都会通过。只有小计恰好等于 100 元，才能看出错误。
+
+单独测试普通配送时，在 `provide { Shipping.Standard }` 里断言 `Shipping.fee(100) == 0` 就够了。但如果还想检查 `total` 在门槛上算出的实付金额，单价 40 元的书无论买几本都凑不出 100 元。
+
+把书价也交给调用方提供，就能在测试里让这本书卖 50 元，两本正好 100 元。这里的 `Catalog` 只为这一种书报价，所以 `price()` 无须接收书号。
+
+```rust
+pub service Catalog {
+    fn price() -> u64
+}
+
+pub layer Catalog.Store: Catalog {
+    fn price() -> u64 { 40 }
+}
+
+// 这份价目表只在测试里用。
+priv layer Catalog.Fixture: Catalog {
+    fn price() -> u64 { 50 }
+}
+```
+
+把查价和计算小计放进 `subtotal`，再让 `total` 用这个小计结账。下面这版替换前面写死单价的 `total`。
+
+```rust
+priv fn subtotal(quantity: u64) -> u64 needs { Catalog } {
+    Catalog.price() * quantity
+}
+
+priv fn total(quantity: u64) -> u64 needs { Catalog, Shipping } {
+    let amount = subtotal(quantity)
+    amount + Shipping.fee(amount)
+}
+```
+
+为什么 `total` 没有直接调用 `Catalog.price()`，签名里还要写 `Catalog`？
+
+沿着 `total → subtotal → Catalog.price` 看，真正查价的是 `subtotal`。它要用的价目表得由调用方提供，所以 `total` 的 `needs` 里也要带上 `Catalog`。反过来，`subtotal` 只算书款，单独调用它时连运费规则都不用选。
+
+现在可以把「乘法算得对吗」和「满额免邮了吗」分开测。
+
+```rust
+test "exactly 100 yuan" {
+    provide { Catalog.Fixture } {
+        assert subtotal(2) == 100
+    }
+    provide { Catalog.Fixture, Shipping.Standard } {
+        assert total(2) == 100
+    }
+}
+```
+
+第一段只提供价目表就够了。第二段沿用书店真正的普通配送规则，只换了书价。如果有人把 `>=` 改成 `>`，第二笔订单就会算成 106 元，多收了 6 元运费。
+
+## 回到开头的两张收据
+
+收据上要写实付金额，`receipt` 就得调用 `total`。这意味着两个函数的签名里都要写 `needs { Catalog, Shipping }`。以后每多一个调用结账逻辑的函数，都得再抄一遍这两个名字吗？
+
+可以用 `bundle` 给一组服务起个别名，比如把结账需要的服务统称为 `CheckoutNeeds`。书店平时总按原价卖书、用普通配送，这一组常用的实现也可以起个名字，叫 `Store`。
+
+```rust
+priv bundle CheckoutNeeds = { Catalog, Shipping }
+priv bundle Store = { Catalog.Store, Shipping.Standard }
+```
+
+把两个别名分别代回 `needs` 和 `provide`，就能看出它们各自省去了哪些重复的代码。
+
+| 简写 | 展开后 | 含义 |
+|---|---|---|
+| `needs { CheckoutNeeds }` | `needs { Catalog, Shipping }` | 结账要查书价、算运费 |
+| `provide { Store }` | `provide { Catalog.Store, Shipping.Standard }` | 这次用书店原价和普通配送 |
+
+现在两个函数都可以写 `needs { CheckoutNeeds }`。算钱的那两行代码原样保留。
+
+```rust
+priv fn total(quantity: u64) -> u64 needs { CheckoutNeeds } {
+    let amount = subtotal(quantity)
+    amount + Shipping.fee(amount)
+}
+
+priv fn receipt(quantity: u64) -> str needs { CheckoutNeeds } {
+    "共 $quantity 本，实付 ${total(quantity)} 元"
+}
+```
+
+再看开头那两笔订单。普通订单直接用 `Store`。包邮订单也用书店原价，但要换掉运费规则，所以我们把两项实现分开写。
+
+```rust
+provide { Store } {
+    assert receipt(2) == "共 2 本，实付 86 元"
+}
+provide { Catalog.Store, Shipping.Free } {
+    assert receipt(2) == "共 2 本，实付 80 元"
+}
+```
+
+两次从 `Catalog.Store` 查到的单价都是 40 元。直到 `total` 调用 `Shipping.fee`，两笔订单的计算才出现差别。
+
+```text
+receipt(2)
+└── total(2)
+    ├── subtotal(2)        40 × 2 = 80
+    └── Shipping.fee(80)
+        ├── Standard       80 + 6 = 86
+        └── Free           80 + 0 = 80
+```
+
+如果你用过 Spring，可以想象给两个结账对象注入同一份价目表、不同的运费实现。这里选好实现后，整个代码块里的调用都能用它，连中间负责拼收据的函数也不用逐层传递对象。
+
+## 完整示例
+
+最后把断言换成打印。下面是程序入口。两次调用都把 `receipt(2)` 的结果插进字符串，末尾的 `\n` 让下一张收据另起一行。
+
+```rust
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { Store } {
+        std.sys.Stdio.write_out("普通订单：${receipt(2)}\n")?
+    }
+    provide { Catalog.Store, Shipping.Free } {
+        std.sys.Stdio.write_out("包邮订单：${receipt(2)}\n")?
+    }
+}
+```
+
+为什么 `main` 的 `needs` 里只剩下 `std.sys.Stdio`？它自己已经选好了书价和运费，只有写终端还需要外部提供服务。写入可能失败，所以签名用 `fails` 列出错误，调用末尾用 `?` 把错误传出去。
+
+<details>
+<summary>展开完整的 main.blood，连起来读一遍</summary>
+
+```rust
+namespace lesson09
+
+// 1. 两个契约。本例只用整数金额，单位为元。
 pub service Catalog {
     fn price() -> u64
 }
@@ -67,93 +246,26 @@ pub service Catalog {
 pub service Shipping {
     fn fee(subtotal: u64) -> u64
 }
-```
 
-`Catalog.price` 负责给出书的单价，`Shipping.fee` 接收小计金额并返回运费。至于最后到底按哪套规则算，全交给调用方去选实现。
-
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 1)` 注释的位置，准备实现三个 `layer`。
-
-### 写什么
-
-补全 `Catalog.Store`、`Shipping.Standard` 和 `Shipping.Free` 三个实现层：
-
-```rust
 // 2. 一种定价，两种运费策略。
 pub layer Catalog.Store: Catalog {
-    fn price() -> u64 { 4000 }
+    fn price() -> u64 { 40 }
 }
 
 pub layer Shipping.Standard: Shipping {
     fn fee(subtotal: u64) -> u64 {
-        if subtotal >= 10000 { 0 } else { 600 }
+        if subtotal >= 100 { 0 } else { 6 }
     }
 }
 
 pub layer Shipping.Free: Shipping {
     fn fee(subtotal: u64) -> u64 { 0 }
 }
-```
 
-### 为什么这样写
-
-1. **用 `layer` 兑现 `service` 契约**：冒号左边是这一层的名字，右边是它要实现的服务。`Shipping.Standard` 和 `Shipping.Free` 遵守同一份 `Shipping` 契约——前者看小计是否满 `10000` 分，后者不管买多少一律包邮。像 `Shipping.Standard` 这种带点号的名字，遵循的是 `服务名.实现名` 的命名习惯。
-2. **为什么必须写 `pub layer`**：凡是要跨文件给 `checkout_tests.blood` 测试用的实现层，必须声明成 `pub`。在 Blood 0.0.25 里，如果把 `Shipping.Standard` 改成 `priv layer`，测试文件直接 `provide` 它时编译器会报 `privacy_violation`。
-3. **测试文件里的 `Catalog.Fixture` 与装饰层 `Shipping.Express`**：顺手打开 [starter/checkout_tests.blood](starter/checkout_tests.blood) 看一看，里面已经写好了一个 `priv layer Catalog.Fixture: Catalog { fn price() -> u64 { 5000 } }`（买两本正好凑够 `10000` 分包邮线，不用去改线上商店 `4000` 分的定价），还有下面这个有意思的“套娃”装饰层：
-   ```rust
-   priv layer Shipping.Express: Shipping needs { Shipping } {
-       fn fee(subtotal: u64) -> u64 { Shipping.fee(subtotal) + 200 }
-   }
-   ```
-   留意 `Shipping.Express` 自己既实现了 `Shipping`，签名里又写着 `needs { Shipping }`！当测试里写成 `provide { Store, Shipping.Express }` 时，外层的 `Express` 里面调用 `Shipping.fee` 并不会死循环调自己，而是自动委托给下层的 `Standard`——就像 Java 里的装饰器模式（Decorator）包了一层 `Shipping delegate`：
-
-   | 购买数量 | 书本小计 | 基础运费（Standard） | 加急费（Express） | 实付总额 |
-   |---|---:|---:|---:|---:|
-   | 2 | 8000 | 600 | 200 | 8800 |
-   | 3 | 12000 | 0 | 200 | 12200 |
-
-### 怎么验证
-
-在 `09-injection/starter` 目录下运行第 1 步的测试：
-
-```sh
-blood test --tag step1
-```
-
-预期 2 条测试全部通过（`"standard shipping changes at the exact threshold"` 验证 `9999` 分收 `600`、恰好 `10000` 分免运费；`"store price and free shipping layers"` 验证 `Catalog.Store` 返回 `4000` 以及 `Shipping.Free` 始终返回 `0`）。
-
-> **常见小坑**
-> - 如果把 `if subtotal >= 10000` 错写成 `if subtotal > 10000`，临界值 `10000` 这一条断言立刻会失败。
-> - 如果把三个 `layer` 漏写了 `pub`，跑测试时会因为 `checkout_tests.blood` 访问不到而报 `privacy_violation`。
-
----
-
-## Step 2：实现 `subtotal`、`total` 和 `receipt`——用 `needs` 与 `bundle` 声明依赖
-
-先看看 [starter/main.blood](starter/main.blood) 里已经预先保留好的两个 `bundle` 别名：
-
-```rust
+// 3. 一个名字概括依赖，另一个名字选定实现。
 priv bundle CheckoutNeeds = { Catalog, Shipping }
 priv bundle Store = { Catalog.Store, Shipping.Standard }
-```
 
-| 写在什么地方 | 展开之后相当于 | 回答的问题 |
-|---|---|---|
-| `needs { CheckoutNeeds }` | `needs { Catalog, Shipping }` | 调这个函数需要准备哪些服务？ |
-| `provide { Store }` | `provide { Catalog.Store, Shipping.Standard }` | 这次打算选用哪一组具体实现？ |
-
-语法上两边都是 `bundle`，只是按“需求”和“实现组合”分开起名。`bundle` 只是个干净的别名，背后不会暗中启动容器或扫描注解。
-
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 2)` 注释的 `subtotal`、`total` 和 `receipt` 函数。
-
-### 写什么
-
-把三个函数补全如下：
-
-```rust
 priv fn subtotal(quantity: u64) -> u64 needs { Catalog } {
     Catalog.price() * quantity
 }
@@ -164,61 +276,9 @@ priv fn total(quantity: u64) -> u64 needs { CheckoutNeeds } {
 }
 
 priv fn receipt(quantity: u64) -> str needs { CheckoutNeeds } {
-    "共 $quantity 本，实付 ${total(quantity)} 分"
+    "共 $quantity 本，实付 ${total(quantity)} 元"
 }
-```
 
-### 为什么这样写
-
-1. **按需声明最小依赖**：整条调用链的依赖关系可以画成这样：
-   ```text
-   receipt(2)                依赖 CheckoutNeeds (Catalog, Shipping)
-   └── total(2)              依赖 CheckoutNeeds (Catalog, Shipping)
-       ├── subtotal(2)       只依赖 Catalog
-       │   └── Catalog.price()
-       └── Shipping.fee(8000)
-   ```
-   `subtotal` 只查书价，所以只写 `needs { Catalog }`——否则别人写单元测试只想测书价小计，却被迫还得塞一个 `Shipping` 进去。判断要不要打包成一个 `bundle`，最简单的标准就是问自己：“这些函数真的每次都必须同时用到这一整套依赖吗？”
-2. **间接调用也要把下游依赖写进签名**：`receipt` 表面上只是拼字符串（字符串插值语法 `"$quantity"`、`"${...}"` 我们在[第 01 章](../01-guess/)已经用过），但插值里调了 `total`，也就必须把 `CheckoutNeeds` 声明在自己的 `needs` 里。
-3. **纯函数与带依赖函数的取舍**：如果一个函数本来只是想格式化收据，也可以把算钱的部分提出来交给调用方，写出一个完全不带 `needs` 的纯函数：
-   ```rust
-   priv fn format_receipt(quantity: u64, amount: u64) -> str {
-       "共 $quantity 本，实付 $amount 分"
-   }
-   ```
-   测试纯函数时连假的价格目录都不用准备，直接传两个数字就能测。
-
-### 怎么验证
-
-运行第 2 步的 5 条专属测试：
-
-```sh
-blood test --tag step2
-```
-
-预期 5 条测试全部通过，覆盖了：
-
-- `"subtotal only needs a catalog"`（只注入 `Catalog.Fixture`，验证最小依赖）
-- `"swap only the catalog to hit the threshold"`（只把价格目录换成 `Catalog.Fixture`，买 2 本恰好 10000 分触发 `Shipping.Standard` 免运费）
-- `"one checkout function supports both shipping policies"`（同一个 `total(2)` 在 `Store` 下为 `8600`，换 `Shipping.Free` 后为 `8000`）
-- `"express wraps the existing shipping rule"`（`provide { Store, Shipping.Express }` 下 2 本为 `8800`、3 本为 `12200`）
-- `"receipt formats quantity and total"`（验证格式化输出字符串）
-
-> **常见小坑**：如果你漏写了 `receipt` 上的 `needs { CheckoutNeeds }`，编译器会报 `service_wiring` 诊断，并精准指向 `receipt` 里调用 `total(quantity)` 的那一行。
-
----
-
-## Step 3：实现 `main`——用 `provide` 在不同作用域装配实现
-
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 3)` 注释的 `main` 函数。
-
-### 写什么
-
-把 `main` 补全为：
-
-```rust
 // 4. 同一段结算逻辑，在两个作用域内选择不同实现。
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     provide { Store } {
@@ -230,33 +290,111 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 }
 ```
 
-### 为什么这样写
+</details>
 
-1. **两对大括号的含义**：每个 `provide` 后面都跟着两对大括号——第一对用来挑实现（例如 `{ Store }` 或 `{ Catalog.Store, Shipping.Free }`），第二对圈出这组实现生效的词法作用域。出了这个代码块，选择就自动失效，所以两行写法一模一样的 `receipt(2)` 算出来的账却完全不同。
-2. **为什么 `main` 签名里只剩下 `needs { std.sys.Stdio }`**：因为 `Catalog` 和 `Shipping` 已经在 `main` 内部通过 `provide` 自己装配完毕，不必再往外要；只有打印输出还需要宿主环境提供的 `std.sys.Stdio`。至于 `fails { std.sys.IoError }`（结合[第 01 章](../01-guess/)学过的 `?` 传播），`needs` 管“执行条件”，`fails` 管“可能出的错”，各管各的，互不干扰。
-3. **编译期捕获漏配**：如果把第一处 `provide { Store }` 错改成只提供 `{ Catalog.Store }`，编译器不会等到运行时才报空指针或找不到 Bean，而是在 `blood check` 时就会在调用 `receipt(2)` 的那一行直接给出 `service_wiring` 报错！你可以故意改错试一次，看完报错再改回来。
+## 包邮的订单选了加急，还收钱吗？
 
-### 怎么验证
+书店的包邮优惠只免普通运费。买三本书，普通配送一共付 120 元，选加急再付 2 元，一共 122 元。
 
-先做静态检查，再直接运行程序：
+一种写法是把普通配送的满额判断复制过来，在两个分支里各加 2 元。可是下次书店改了包邮门槛，就得记得改两处。换成会员配送，又得再写一遍。
+
+加急费其实跟包邮门槛无关。**先按原来的规则算出运费，再加 2 元就行。**
+
+前面是 `total` 需要一套运费规则。现在加急配送自己也得先问一句「按原来的规则收多少钱？」所以这次我们把 `needs { Shipping }` 写在 `layer` 上，声明这套实现本身依赖的服务。
+
+```rust
+priv layer Shipping.Express: Shipping needs { Shipping } {
+    fn fee(subtotal: u64) -> u64 {
+        Shipping.fee(subtotal) + 2
+    }
+}
+```
+
+第一行里，冒号和 `needs` 后面都写了 `Shipping`。为什么要写两遍？
+
+- `Shipping.Express: Shipping` 表示它对外实现了运费服务，`total` 可以找它算运费。
+- `needs { Shipping }` 表示它还要向下调用已有的运费服务，算出加急前的运费。
+
+那 `fee` 里面再调 `Shipping.fee`，会不会调到自己？要看这两层是怎么组合的。
+
+```rust
+provide { Store, Shipping.Express } {
+    assert total(2) == 88
+    assert total(3) == 122
+}
+```
+
+展开 `Store`，这行就成了 `provide { Catalog.Store, Shipping.Standard, Shipping.Express }`。Blood 按从左到右的顺序把加急规则包在普通配送外面。
+
+买两本时，`total` 先调用最外面的 `Express`。在 `Express` 内部，`Shipping.fee(80)` 调用的是下一层 `Standard`，得到 6 元。加上 2 元加急费，运费一共 8 元。
+
+| 数量 | 书款（元） | 普通运费（元） | 加急后的运费（元） | 实付（元） |
+|---|---:|---:|---:|---:|
+| 2 本 | 80 | 6 | 6 + 2 = 8 | 88 |
+| 3 本 | 120 | 0 | 0 + 2 = 2 | 122 |
+
+这就是装饰器模式。以后即使基础运费换成会员价，`Express` 仍然只做一次加法。
+
+## 动手练习
+
+用 Blood 0.0.25 完成开头的收银程序。从 `learn-blood` 仓库根目录进入练习包，接下来的命令都在这个目录里运行。
+
+```sh
+cd 09-injection/starter
+blood check
+blood test --list
+blood test --tag step1
+```
+
+起点能通过静态检查，能列出 7 条测试。最后一条命令会跑其中的 2 条，两条都会失败。此时书价和普通运费都还返回 0。
+
+只需编辑 [starter/main.blood](starter/main.blood)。服务声明、两个 `bundle` 和函数签名已经写好。[练习测试](starter/checkout_tests.blood)里有一份把书价定为 50 元的价目表，还写好了加急配送规则。
+
+### 先让两套规则各自算对
+
+在 `TODO(Step 1)` 处补好书价和普通配送。每本书定价 40 元。普通订单满 100 元包邮，哪怕只差 1 元，也要收 6 元运费。`Shipping.Free` 已经返回 0，保留即可。
+
+```sh
+blood test --tag step1
+```
+
+预期 2 条通过。如果只有恰好 100 元的断言失败，检查比较符号。
+
+### 再让同一笔订单用上不同的规则
+
+在 `TODO(Step 2)` 处补全三个函数。可以用下面的问题检查自己有没有把具体规则写进结账逻辑。
+
+- `subtotal` 从哪儿取单价？只给它一份测试价目表，两本书的书款应该是 100 元。
+- `total` 把哪个数传给 `Shipping.fee`？同样买两本，普通配送付 86 元，用包邮券付 80 元，普通配送加急付 88 元。
+- `receipt` 打印的是小计还是实付？普通订单的完整文本应为 `共 2 本，实付 86 元`。
+
+```sh
+blood test --tag step2
+```
+
+预期 5 条通过。如果包邮订单也收了 6 元，检查 `total` 是否自己判断了包邮门槛。
+
+### 最后打印两张收据
+
+在 `TODO(Step 3)` 的 `main` 里写两个 `provide` 块。第一笔用 `Store`，第二笔保留书店原价，改用包邮配送。两次都调用 `receipt(2)`。
 
 ```sh
 blood check
 blood run
 ```
 
-预期终端打印：
+终端应当逐行打印以下内容。
 
 ```text
-普通订单：共 2 本，实付 8600 分
-包邮订单：共 2 本，实付 8000 分
+普通订单：共 2 本，实付 86 元
+包邮订单：共 2 本，实付 80 元
 ```
 
----
+**试着故意漏掉一个服务。** 把第一处 `provide { Store }` 改成 `provide { Catalog.Store }`，再跑 `blood check`。编译器会在调用 `receipt(2)` 的地方报 `service_wiring`，指出缺少 `Shipping`。即使收据函数自己只拼字符串，编译器也能发现它背后的结账过程需要运费。看完把 `Store` 改回来。
 
-## 最终验收
+如果测试报告 `privacy_violation`，检查三个供测试直接使用的实现是否保留了 `pub layer`。测试和主程序分属两个文件，测试文件不能直接提供另一个文件里的私有实现层。
 
-在 `09-injection/starter` 目录下跑完所有门禁检查：
+### 检查整个练习包
 
 ```sh
 blood test
@@ -266,92 +404,33 @@ blood lint checkout_tests.blood
 blood build
 ```
 
-确认 7 条测试全部通过、所有 `.blood` 文件静态检查和构建都绿灯后，回到 `09-injection/` 用 `diff` 比对你的实现和参考答案：
-
-```sh
-cd ..
-diff -ru starter solution
-```
-
-（只有 `TODO` 注释或空行差异属于正常现象。）
-
----
-
-## Java / Rust 对照
-
-写过 Spring 的话，把下面这段 Java 代码放在旁边对照看，概念一下子就能打通：
-
-```java
-interface Catalog {
-    long price();
-}
-
-interface Shipping {
-    long fee(long subtotal);
-}
-
-class Checkout {
-    private final Catalog catalog;
-    private final Shipping shipping;
-
-    Checkout(Catalog catalog, Shipping shipping) {
-        this.catalog = catalog;
-        this.shipping = shipping;
-    }
-
-    long subtotal(long quantity) {
-        return catalog.price() * quantity;
-    }
-
-    long total(long quantity) {
-        long amount = subtotal(quantity);
-        return amount + shipping.fee(amount);
-    }
-
-    String receipt(long quantity) {
-        return "共 " + quantity + " 本，实付 " + total(quantity) + " 分";
-    }
-}
-```
-
-在这段代码里，`quantity` 是每笔订单随时在变的数据，调用方法时再传；而 `Catalog` 和 `Shipping` 是结账要用的协作者，构造对象时就注入进去。放到 Spring 容器里，我们可以用 `@Configuration` 同时装配出普通和包邮两个 `Checkout` Bean，共享同一个 `Catalog`（多实现之间需要靠 `@Qualifier("freeCheckout")` 按名字区分）：
-
-```java
-@Configuration
-class StoreConfig {
-    @Bean
-    Catalog catalog() { return () -> 4000L; }
-
-    @Bean
-    Checkout standardCheckout(Catalog catalog) {
-        return new Checkout(catalog, amount -> amount >= 10000 ? 0L : 600L);
-    }
-
-    @Bean
-    Checkout freeCheckout(Catalog catalog) {
-        return new Checkout(catalog, amount -> 0L);
-    }
-}
-```
-
-而在 Rust 中，标准语言本身不内置依赖注入容器，类似的抽象通常通过泛型 trait 参数（静态分发 `fn total<C: Catalog, S: Shipping>(c: &C, s: &S, quantity: u64) -> u64`）或 trait 对象（动态分发 `&dyn Shipping`）显式把实现传进函数调用链里。
-
-| Blood | Spring / Java 中最接近的概念 | Rust 中最接近的概念 | 留心差别 |
-|---|---|---|---|
-| `service` | Java 接口 | `trait` | 定义一组操作契约，别和 Spring 的 `@Service` 注解搞混 |
-| `layer` | 接口实现或装饰器 | `impl Trait for Type` | Blood 的 `layer` 可以继续 `needs` 下层实现，且不会全局注册实例 |
-| `needs` | 构造器参数表达的依赖 | 泛型 trait 约束或显式参数 | 写在函数签名上，调用链中间漏了一环，编译期就会查出来 |
-| `provide` | 工厂方法里挑选并组装具体对象 | 在调用点传入具体实现实例 | 只在紧随的代码块内生效，不像 Spring Bean 默认是全局单例 |
-| `bundle` | 把一组常用依赖放一块的习惯 | 组合 trait（`trait A: B + C`）或类型别名 | 只是给成员起个合称，背后没有运行时容器 |
-
-想了解更多细节，可以在终端跑一下 `blood guide effects`；Spring 这边可以参考官方的[构造器注入说明](https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html)和 [@Bean 方法说明](https://docs.spring.io/spring-framework/reference/core/beans/java/bean-annotation.html)。
-
----
+确认 7 条测试全部通过，静态检查、lint 和构建都成功。想和[参考实现](solution/main.blood)逐行对照，可以运行 `diff -u main.blood ../solution/main.blood`。两个包的测试文件有意采用不同的组织方式，分步标签只在练习包里。
 
 ## 课后挑战
 
-做完主流程后，试着继续在 `starter/` 里挑战下面三个练习：
+### 会员运费减半，加急费怎么算？
 
-1. **改用纯函数收据**：在 `starter/main.blood` 里用前面介绍过的 `format_receipt(quantity: u64, amount: u64) -> str` 替换掉需要 `CheckoutNeeds` 的 `receipt`。在 `starter/checkout_tests.blood` 写一条**不需要 `provide`** 的测试，验证 `format_receipt(2, 8600)` 返回 `"共 2 本，实付 8600 分"`，并跑 `blood run` 确认终端输出照旧。
-2. **新增会员配送**：在 `starter/main.blood` 实现 `pub layer Shipping.Member: Shipping`——未满 `10000` 分只收 `300` 分，满额同样免运费；再定义一个包含 `Catalog.Store` 和 `Shipping.Member` 的 `bundle`。在不改动 `total` 的前提下，在 `checkout_tests.blood` 添加测试验证买 2 本实付 `8300` 分、买 3 本实付 `12000` 分。
-3. **叠加上加急费**：在 `Shipping.Member` 外面再套一层 `Shipping.Express`（写成 `provide { MemberStore, Shipping.Express }`）。动手写测试前先心算一下答案——2 本应该是 `8500` 分，3 本是 `12200` 分。跑通 `blood test` 后试着用一句话解释：为什么 `Express` 里不用把免运费门槛再判断一遍？
+新增 `Shipping.Member`。会员买书不满 100 元收 3 元运费，满 100 元包邮。给书店原价和会员配送的组合起名 `MemberStore`。保留原来的 `total` 和 `Shipping.Express`，在练习测试里验证下面四笔订单。
+
+| 测试中提供的实现 | 买 2 本 | 买 3 本 |
+|---|---:|---:|
+| `provide { MemberStore }` | 83 元 | 120 元 |
+| `provide { MemberStore, Shipping.Express }` | 85 元 | 122 元 |
+
+如果这四个结果都对，回头看看新增的代码。哪一行决定了加急费要加在会员运费上？
+
+### 只想检查收据上的文字，还要准备两套服务吗？
+
+从 `receipt` 中提取一个只管排版的函数，让它直接接收已经算好的金额。
+
+```rust
+priv fn format_receipt(quantity: u64, amount: u64) -> str {
+    "共 $quantity 本，实付 $amount 元"
+}
+```
+
+保留 `receipt(quantity)`，把函数体改成 `format_receipt(quantity, total(quantity))`。再写一条不含 `provide` 的测试，验证 `format_receipt(2, 86)` 返回 `"共 2 本，实付 86 元"`。运行 `blood test` 和 `blood run`，确认原来的测试仍然通过，两张收据也和开头一样。
+
+同样是打印收据，`receipt(2)` 还要去查价、算运费，`format_receipt(2, 86)` 已经拿到了全部数据。**一个函数需要哪些服务，取决于你让它做多少事。**
+
+[上一章 · 并发下载两本书](../08-download/) · [目录](../README.md#章节目录) · [下一章 · 给命令行端口设默认值](../10-option-result/)

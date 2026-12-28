@@ -1,87 +1,22 @@
 # 15 · 任务池与结构化并发
 
-[目录](../README.md#章节目录) · [上一章](../14-threads/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../16-io-concurrency/)
+[目录](../README.md#章节目录) · [上一章](../14-threads/) · [动手练习](#动手练习) · [下一章](../16-io-concurrency/)
 
-[第 14 章](../14-threads/)用 `Thread.spawn` 给每块成绩新建一条线程。如果把 100 万条成绩分成 **64 块**，还值得新建 64 条线程吗？
+上一章把一百万项成绩分成 8 块，每块交给一个新线程。假如再细分成 64 块，每个线程就只需检查 15,625 项。求和所用的时间已经很短，创建和回收线程的开销还能忽略吗？
 
-这一章用同一批数据比较串行循环、64 条原生线程和任务池 `std.tasks.PoolTasks`。你会用 `scope` / `fork` 管理子任务，用 `par_map` 收集结果，再用 `for_n_bounded` 限制并发数。
-
-## 先看成品效果
-
-默认 `demo` 模式会把 1,000 条成绩切成 64 块，先打印当前任务池的并行宽度 `width`（通常等于本机逻辑核心数，下面是 12 核机器的输出），再依次用三种任务池写法算出同一笔总分 `33800`：
+把每一块的求和任务交给线程池，就可以复用已有的工作线程。一个线程算完一块，还能接着处理下一块。下面的三种写法都用同一组成绩，第三种还限制了同时处理的块数。
 
 ```text
-width=12
-scope sum=33800
-par_map sum=33800
-bounded max=4 sum=33800
+scope chunks=64 sum=33800000
+par_map chunks=64 sum=33800000
+bounded max=4 chunks=64 sum=33800000
 ```
 
-另外两种模式可以核对百万条成绩 64 分片的全部结果，并实测“串行循环 vs 64 条原生线程 vs 任务池”的耗时差距：
+## 子任务能借用外层的成绩表吗？
 
-```sh
-cd 15-pool/solution
-blood run
-blood run --release -- compare
-blood run --release -- bench
-```
+`sum` 只读成绩表，把每个及格分数加 5 后计入总和。上一章却要用 `move` 把整块成绩交给原生线程。假如只借给线程读，在它读完之前，谁能保证这张表还在？
 
-体验完成品记得回到 `15-pool/`，我们从 `starter/` 起步，分 3 步把任务池的三种核心用法亲手写出来。
-
----
-
-## 准备工作：认识目录结构并确认起点
-
-打开 [15-pool/](.) 目录，看看这一章的完整布局：
-
-- [starter/package.blood](starter/package.blood)：包清单，声明包名 `lesson15`、入口 `lesson15.main` 和工具链版本 `0.0.25`（无外部依赖，离线可运行）。
-- [starter/scores.blood](starter/scores.blood)：计算模块，**已经为你保留好了第 14 章写过的 `sum`、`batches`、`sum_serial` 和 `sum_threads`（64 条原生线程对照基线）**，让你把注意力集中在 Step 1（`sum_scope`）和 Step 2（`sum_par_map`、`sum_bounded`）的 `TODO` 上。
-- [starter/main.blood](starter/main.blood)：主程序入口，**已经保留好了 `main()` 模式分发器和 `provide { std.tasks.PoolTasks }` 注入壳**，留出了 Step 3 的 `demo` 与 `compare`。
-- [starter/benchmark.blood](starter/benchmark.blood)：**已经完整保留好的基准测量模块**（预热 5 轮、采样 20 轮、轮换顺序对比 4 种方案）。
-- [starter/pool_tests.blood](starter/pool_tests.blood)：独立测试文件，包含 8 条按步骤打好 `@tag` 的单元测试。
-- [lab.sh](lab.sh) 与 [labs/](labs/)：演示在 `scope` 里忘记消费线性任务句柄 `Task` 时的编译错误实验。
-- [compare/](compare/)：[Pool.java](compare/Pool.java)、[pool.rs](compare/pool.rs) 与三语言对照脚本 [compare/run.sh](compare/run.sh)。
-
-先进入 `starter/`，确认初始环境是通的：
-
-```sh
-cd 15-pool/starter
-blood check
-blood test --list
-```
-
-你会看到 `ok: check`，以及列出的 8 条分步测试：
-
-- `@tag("step1")`：`scope accepts an empty input`、`scope sums uneven chunks across a wrap`、`scope joins all 64 tasks on the pool`、`scope joins all 64 tasks with deterministic scheduling`
-- `@tag("step2")`：`par_map matches the serial sum on uneven chunks`、`par_map matches the serial sum on 64 chunks`、`bounded workers process every chunk at limits 1, 4 and 64`、`bounded workers accept an empty input`
-
-> **动手前先跑一次 `blood test --tag step1` 看到红灯（1 通过、3 失败，因为空输入刚好碰巧返回 0）是正常的，补全代码后 4 条全绿才算过关。**
-
-如果中途卡壳，随时可以对照 [solution/](solution/)。
-
----
-
-## Step 1：在 `scores.blood` 用 `scope` + `fork` 实现结构化并发
-
-先回头对比一下[第 14 章](../14-threads/)的 `Thread.spawn` 和这一章的 `scope` + `fork`：
-
-```text
-第 14 章 Thread.spawn：
-  必须 move chunk 交出所有权 ──► 新建一条 OS 线程 ──► 脱离作用域也能存活（需手动 join）
-
-第 15 章 scope { fork { ... } }：
-  只读借用 chunks[i] ─────────► 投递给任务池复用线程 ──► 离开 scope 前所有子任务必已结束
-```
-
-这就是**结构化并发（Structured Concurrency）**的精髓：子任务的生命周期被牢牢关在 `scope { ... }` 花括号里，绝不可能比借用的外层数据 `chunks` 活得更久。正因为有这层静态保证，每个 `fork { sum(chunks[i]) }` 都可以安全地只读借用 `chunks[i]`，既不用 `move` 拆散向量，也不用 `.clone()` 复制数据！
-
-### 改哪里
-
-打开 [starter/scores.blood](starter/scores.blood)，找到带 `// TODO(Step 1)` 注释的 `sum_scope` 函数。
-
-### 写什么
-
-补全 `sum_scope`：
+这里可以把子任务的生存期限制在 `sum_scope` 的一次调用内。用 `scope` 把启动任务和收集结果的代码放在一起，离开这段代码时，子任务一定都已结束。这样，函数借来的成绩表也就可以再借给子任务。
 
 ```rust
 priv fn sum_scope(chunks: Vec<Vec<u64>>) -> u64 needs { std.tasks.Tasks } {
@@ -100,35 +35,17 @@ priv fn sum_scope(chunks: Vec<Vec<u64>>) -> u64 needs { std.tasks.Tasks } {
 }
 ```
 
-### 为什么这样写
+这种让子任务在所属代码块结束前全部退出的组织方式叫作**结构化并发**。`fork { sum(chunks[i]) }` 把第 `i` 块的计算交给调度器，返回一个任务句柄。把句柄放进 `tasks` 后继续提交下一块，等全部提交完再取小计，和上章把等待移到第二个循环里的做法一样。
 
-1. **用 `needs { std.tasks.Tasks }` 把调度器抽成服务**：和[第 09 章](../09-injection/)的依赖注入一脉相承——`sum_scope` 只声明自己需要 `Tasks` 能力，并不写死底层实现。生产时由 `main` 注入 `std.tasks.PoolTasks` 跑在多核线程池上；测试时甚至可以注入 `std.tasks.Tasks.Deterministic` 做确定性调度校验，一行业务代码都不用改。
-2. **先全部 `fork` 入列，再统一 `Task.join_ok`**：和第 14 章一样，如果边 `fork` 边 `join_ok` 就会退化成串行等待；把 `Task<u64, std.tasks.NoError>` 先装进 `tasks` 列表，就能让 64 块任务同时进入任务池队列被工作线程抢着执行。
-3. **`join_ok` vs `join`**：因为 `sum(chunks[i])` 没有 `fails` 错误通道，任务类型是 `Task<u64, std.tasks.NoError>`，用 `Task.join_ok(move t)` 可以直接拿到 `u64`；如果任务本身可能失败，则改用 `Task.join(move t)` 拿到 `Result<T, E>`。
+句柄的类型 `Task<u64, std.tasks.NoError>` 写出了返回值和错误类型。这里的 `sum` 没有 `fails`，所以 `fork` 的任务用 `NoError` 标记，`join_ok` 直接取回数值。任务有失败类型时改用 `Task.join`，由调用方处理返回的 `Result`。两种等待方法都会消费句柄。即使 `scope` 会等子任务结束，编译器也仍要求持有者处理线性的 `Task`。例如，可以等待并取得结果，也可以把句柄交给 `Task.cancel` 明确取消，离开 `scope` 时仍会等待任务退出。
 
-### 怎么验证
+`sum_scope` 的 `needs { std.tasks.Tasks }` 要求调用环境提供任务调度。程序入口用 `provide { std.tasks.PoolTasks }` 选中进程的线程池。在这个作用域中，64 次 `fork` 提交的任务可以复用同一组工作线程。入口用 `Tasks.width()` 查询调度器允许多少个任务同时执行代码，这个数称为任务池的宽度。本机读到的宽度是 12。即使 64 个任务都已提交，也只会有一部分同时计算。
 
-在 `15-pool/starter` 目录下运行第 1 步的 4 条测试：
+如果求和依赖某一块恰好先算完，就说明程序有问题。测试还用 `std.tasks.Tasks.Deterministic` 换掉线程池，让调度顺序可以复现，再核对同一套算法的总和。
 
-```sh
-blood test --tag step1
-```
+## 按输入顺序收集小计
 
-预期 4 条测试全部变绿——其中最后一条 `scope joins all 64 tasks with deterministic scheduling` 正是在 `provide { std.tasks.Tasks.Deterministic }` 下跑通的。
-
----
-
-## Step 2：在 `scores.blood` 用 `par_map` 和 `for_n_bounded` 写出高层并行与并发上限
-
-很多时候我们并不需要手写 `tasks` 列表和 `for t in move tasks` 循环：如果只是“对切片里每一项做同样的纯计算并按原顺序收结果”，标准库提供了更简洁的 `std.tasks.par_map`；而当你需要**显式限制同时在途的任务数**（比如最多只占 4 个并发槽位，给其他业务留余地）时，还有 `std.tasks.for_n_bounded`。
-
-### 改哪里
-
-打开 [starter/scores.blood](starter/scores.blood)，找到带 `// TODO(Step 2)` 注释的 `sum_par_map` 和 `sum_bounded` 函数。
-
-### 写什么
-
-补全这两个函数：
+这里的子任务只有输入不同，执行的都是同一个 `sum`。`par_map` 能把提交和收集写在一次调用里。
 
 ```rust
 priv fn sum_par_map(chunks: Vec<Vec<u64>>) -> u64 needs { std.tasks.Tasks } {
@@ -137,7 +54,17 @@ priv fn sum_par_map(chunks: Vec<Vec<u64>>) -> u64 needs { std.tasks.Tasks } {
     for partial in partials { total += partial }
     total
 }
+```
 
+`chunks.view_of()` 借出的是只读切片。Blood 把切片分成几段交给调度器，池的宽度用于分工，调用线程也会参与计算。即使后面的块先算完，返回的 `Vec<u64>` 中第 0 项仍是第 0 块的小计，依此类推。Java 的 `ExecutorService.invokeAll` 也按任务列表的顺序返回结果句柄。这里拿到的已经是小计列表，可以直接相加。
+
+求总和本身不要求小计有序。但如果还要汇报每块的成绩分布，保留顺序就能用小计的位置去找对应的块。在这个例子里，`par_map` 省下的主要是手写任务列表和取结果的循环。
+
+## 给这次计算单独设上限
+
+假设任务池允许 12 个任务并行执行，但程序还要处理别的工作。我们希望算完所有 64 块，同时最多只算 4 块。
+
+```rust
 priv fn sum_bounded(chunks: Vec<Vec<u64>>, max_concurrency: u64) -> u64 needs { std.tasks.Tasks } {
     let partials = std.tasks.for_n_bounded(chunks.len(), max_concurrency, { i => sum(chunks[i]) })
     let total: u64 = 0
@@ -146,127 +73,53 @@ priv fn sum_bounded(chunks: Vec<Vec<u64>>, max_concurrency: u64) -> u64 needs { 
 }
 ```
 
-### 为什么这样写
+`for_n_bounded` 接受运行时给出的正整数上限。上限为 4 时，它安排最多四个工作任务，完成一块后再认领下一块。返回值仍按索引排列。空输入则得到空列表，本例最后返回 0。若要自己在 `scope` 里提交，又能事先确定限额，可以写 `scope(max_concurrency = 4)`。这里的 4 必须是整数字面量，函数参数或配置值可以交给 `for_n_bounded`。
 
-1. **`par_map` 自动按原序汇总**：`chunks.view_of()` 借出只读切片，`par_map` 会把切片元素交给任务池并行计算，并返回与输入等长、顺序严格一致的 `Vec<u64>`。
-2. **`for_n_bounded` 支持运行期动态限流**：除了编译期字面量 `scope(max_concurrency = 4)` 之外，当并发上限来自配置或函数参数（`max_concurrency: u64`）时，用 `for_n_bounded(count, max_concurrency, { i => ... })` 最顺手——空输入（`chunks.len() == 0`）也会直接安全返回空向量 `[]`。
-3. **把“任务数量”和“并发度”拆开**：哪怕输入被切成了 64 块甚至 640 块，`max_concurrency = 4` 也能保证同一时刻最多只有 4 块在跑，任务数彻底不再等于线程数。
+三种任务池写法都只借用 `chunks`。因此对照程序可以在同一份向量上依次算三遍，得到开头三个相同的总分。
 
-### 怎么验证
+## 再算一次 64 块需要多久
 
-运行第 2 步的 4 条测试：
+基准把串行、每块尝试启动原生线程、手写 `scope` 和 `par_map` 放在同一轮里。当原生线程创建失败时，沿用第 14 章的做法在主线程代算。这里的基准只验证总和，输出中没有回退计数。每种方法都从 64 块、合计一百万项的输入开始。计时之前准备输入，计时之内执行求和和释放输入。这组基准没有测量并发上限为 4 的版本。
 
-```sh
-blood test --tag step2
-```
+Blood 0.0.25 在 macOS 15.7.4 arm64 上以 Release 运行一次，池宽度为 12。每种方法预热 5 轮、记录 20 轮，轮换测量顺序，再取中位数。
 
-预期 4 条测试全部通过，覆盖不均匀分片、64 块百万数据、并发上限 `1 / 4 / 64` 以及空输入。
+| 方案 | 中位耗时（ns） |
+|---|---:|
+| `serial`，串行求和 | 679416 |
+| `threads64`，每块尝试新建线程 | 1067687 |
+| `pool_scope`，逐块提交任务 | 267937 |
+| `pool_par_map`，并行映射 | 285229 |
 
----
+每块有 15,625 项。在这次测量中，每块尝试创建线程比串行更慢。两种任务池写法的耗时都不到串行的一半。它们之间相差约 17 微秒，换机器或负载就可能改变排序。选择接口时，先看工作是否适合用同一个函数映射到每块。如果还要安排不同的子任务或决定何时取回某个结果，保留 `scope` 和显式句柄更便于表达。
 
-## Step 3：在 `main.blood` 实现 `demo` 和 `compare`
+## 动手练习
 
-### 改哪里
-
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 3)` 注释的 `demo` 和 `compare` 函数（底部的 `main()` 已经帮你包好了 `provide { std.tasks.PoolTasks }`）。
-
-### 写什么
-
-补全 `demo` 和 `compare`：
-
-```rust
-priv fn demo() needs { std.tasks.Tasks, std.sys.Stdio } fails { std.sys.IoError } {
-    let chunks = batches(1000, 64)
-    std.sys.Stdio.write_out("width=${std.tasks.Tasks.width()}\n")?
-    std.sys.Stdio.write_out("scope sum=${sum_scope(chunks)}\n")?
-    std.sys.Stdio.write_out("par_map sum=${sum_par_map(chunks)}\n")?
-    std.sys.Stdio.write_out("bounded max=4 sum=${sum_bounded(chunks, 4)}\n")?
-}
-
-priv fn compare() needs { std.tasks.Tasks, std.sys.Stdio } fails { std.sys.IoError } {
-    let chunks = batches(1000000, 64)
-    let scoped = sum_scope(chunks)
-    let mapped = sum_par_map(chunks)
-    let bounded = sum_bounded(chunks, 4)
-    assert scoped == 33800000 && mapped == 33800000 && bounded == 33800000
-    std.sys.Stdio.write_out("scope chunks=64 sum=$scoped\n")?
-    std.sys.Stdio.write_out("par_map chunks=64 sum=$mapped\n")?
-    std.sys.Stdio.write_out("bounded max=4 chunks=64 sum=$bounded\n")?
-}
-```
-
-### 为什么这样写
-
-1. **读出任务池宽度**。用 `std.tasks.Tasks.width()` 查看当前允许运行的任务数，再和输入的 64 个分块比较。
-2. **复用同一份 `chunks` 连续算三遍**：因为 `sum_scope`、`sum_par_map` 和 `sum_bounded` 全都只借用 `chunks`，不用像第 14 章 `parallel(move chunks)` 那样每算一次就重新生成或复制一份百万条数据！
-
-### 怎么验证
-
-在 `15-pool/starter` 目录下依次检查并运行三种模式：
+用 [Blood 0.0.25](../README.md#快速上手) 和原生构建环境。从仓库根目录进入[练习包](starter/)。分块、单块求和、串行与原生线程参照都已写好。
 
 ```sh
+cd 15-pool/starter
 blood check
+blood test --list
+blood test --tag step1
+```
+
+静态检查应成功，列表上有 8 条测试。最后一条命令选中 4 条。起点里的 `sum_scope` 总是返回 0，所以空输入通过，其余 3 条失败。
+
+| 位置 | 任务 | 验证 |
+|---|---|---|
+| [scores.blood](starter/scores.blood) · 步骤 1 | 完成 `sum_scope`。先按块派发，再消费每个句柄 | `blood test --tag step1`，4 条通过 |
+| [scores.blood](starter/scores.blood) · 步骤 2 | 完成 `sum_par_map` 与 `sum_bounded`。并发上限为 1、4、64 时都要处理每块 | `blood test --tag step2`，4 条通过 |
+| [main.blood](starter/main.blood) · 步骤 3 | 用同一份分块输入补全 `demo` 和 `compare`，保留已有的任务池装配和模式分发 | 运行下面三条命令 |
+
+```sh
 blood run
 blood run --release -- compare
 blood run --release -- bench
 ```
 
-预期 `blood run --release -- compare` 输出：
-
-```text
-scope chunks=64 sum=33800000
-par_map chunks=64 sum=33800000
-bounded max=4 chunks=64 sum=33800000
-```
-
----
-
-## 64 块任务的调度成本
-
-在 `starter/` 里运行 `blood run --release -- bench`。[benchmark.blood](starter/benchmark.blood) 在计时前造好 64 块共 100 万条数据。四种方案都把消费和释放输入计入耗时，每轮轮换出场顺序，先预热 5 轮。
-
-### 本机实测参考
-
-Blood 0.0.25，macOS 15.7.4 arm64，`width=12`。同一份 Release 程序运行三次，每次测量 20 轮，表中取三次 `median_ns` 的中位数。
-
-| 方案 | 耗时（ms） | 相对串行的加速比 |
-|---|---:|---:|
-| `serial` | 0.686 | 1.00× |
-| `threads64` | 1.051 | 0.65× |
-| `pool_scope` | 0.249 | 2.75× |
-| `pool_par_map` | 0.256 | 2.68× |
-
-加速比按原始纳秒数计算，低于 1 表示比串行慢。每块只有 15,625 个数字，新建 64 条原生线程的开销可能抵消并行计算节省的时间。任务池可以复用工作线程。
-
-比较两种任务池写法时，也看看代码要做什么。需要自己安排子任务和汇总时用 `scope` / `fork`，按输入顺序收集每块的结果时可以用 `par_map`。
-
----
-
-## 动手实验：用 `./lab.sh` 看懂线性 `Task` 遗漏 `join` 的编译错误
-
-回到 `15-pool/` 章根目录，运行 [lab.sh](lab.sh)：
+默认模式先输出本机池宽，再用 1,000 条成绩验证三个求和结果都是 `33800`。对照模式用一百万条成绩输出开头三行。基准模式打印对应的四个耗时。
 
 ```sh
-cd ..
-./lab.sh
-```
-
-[labs/task_join.bad](labs/task_join.bad) 在 `scope` 里启动了 `let t = fork { 21u64 * 2 }`，却忘了调 `Task.join_ok(move t)`，编译器立刻拒绝：
-
-```text
-[access] rejected linear_not_consumed: linear value `t` must be consumed before scope exit
-```
-
-和第 14 章的 `Thread<T>` 一样，`std.tasks.Task<T, E>` 也是 `linear struct`：每一个 `fork` 出来的任务句柄都必须显式交账——要么 `Task.join_ok` / `Task.join` 取走结果，要么 `Task.cancel` 明确取消。你不可能在重构代码时一不小心把某个子任务的返回值或错误悄悄丢在角落里。
-
----
-
-## 最终验收
-
-回到 `15-pool/starter/` 目录，跑完所有门禁检查：
-
-```sh
-cd starter
 blood test
 blood check
 blood lint main.blood
@@ -276,57 +129,34 @@ blood lint pool_tests.blood
 blood build
 ```
 
-8 条测试与全部 lint、构建通过后，回到 `15-pool/` 对比 `starter/` 与 `solution/`：
+完成后应有 8 条测试通过。对照参考实现时，在当前目录运行 `diff -u scores.blood ../solution/scores.blood` 和 `diff -u main.blood ../solution/main.blood`。
+
+### scope 会等，为什么还要处理句柄
+
+回到章目录，运行 [lab.sh](lab.sh)。脚本在临时目录检查错误版，再检查并运行修正版。
 
 ```sh
 cd ..
-diff -ru starter solution
+./lab.sh
 ```
 
----
+[第一版](labs/task_join.bad) 在 `scope` 里启动计算后，把句柄 `t` 留在变量里，触发 `linear_not_consumed`。[修正版](labs/task_join.fixed) 调用 `Task.join_ok(move t)` 并断言结果为 42。等待子任务退出和消费一个代表子任务的值，是两个各自要满足的条件。
 
-## Java / Rust 对照
+### 核对 Java 与 Rust 的求和结果
 
-在 `15-pool/` 章根目录运行 [compare/run.sh](compare/run.sh)（需要 JDK 17+ 与 Rust 2021+），核对三门语言对 64 块百万数据的计算结果完全一致：
+在章目录运行对照脚本。它需要 JDK 17 和支持 Rust 2021 的编译器，也可以加 `starter` 参数选择练习版。
 
 ```sh
-# 用参考答案 solution/ 对照
 ./compare/run.sh
-
-# 用你自己写好的 starter/ 对照
 ./compare/run.sh starter
 ```
 
-- **Java · `ForkJoinPool` 与固定线程池**：
-  [compare/Pool.java](compare/Pool.java) 用 `new ForkJoinPool()` 的 `submit` / `invokeAll` 对照 `scope` / `par_map`，再用 `Executors.newFixedThreadPool(4)` 对照 `bounded max=4`。注意 Java 线程池创建后必须在 `finally` 里手动 `shutdown()`，否则非守护工作线程会让 JVM 进程一直挂着不退出。
-- **Rust · `std::thread::scope`（与生态里的 Rayon）**：
-  为了不依赖外网 crate，[compare/pool.rs](compare/pool.rs) 用标准库 `std::thread::scope` 配合 `AtomicUsize` 手写了一个轻量工作池，演示“少量线程抢着消化 64 块任务且零拷贝借用 `&[&[u64]]`”。在实际 Rust 项目里，类似的并行遍历通常会直接引入 Rayon 写 `chunks.par_iter().map(|c| sum(c)).sum()`。
+[Java 示例](compare/Pool.java)在一个 `ForkJoinPool` 上逐个提交任务或统一 `invokeAll`，限四路时另外创建固定大小的线程池。它在 `finally` 里关闭两个执行器。[Rust 示例](compare/pool.rs)用 `thread::scope` 保证线程借用的切片活得够久，给固定数量的线程分段，或让它们从共享计数器认领下一块。脚本逐行核对总和，三种程序各自的调度机制由对应的源码说明。
 
-| 对比维度 | Java（`ForkJoinPool`） | Rust（`std::thread::scope` / Rayon） | Blood 0.0.25（`PoolTasks`） |
-|---|---|---|---|
-| 生命周期边界 | 需手动 `shutdown()` | `thread::scope` / Rayon 退出即收口 | `scope { ... }` 退出即收口，无需手动停池 |
-| 任务句柄能忘掉不取吗？ | `Future` 可以丢弃不 `get()` | `ScopedJoinHandle` 丢弃也会在 scope 尾自动 join | `Task` 是线性值，未 `join`/`cancel` 直接编不过 |
-| 替换调度器做确定性测试 | 需额外封装 `Executor` 接口 | 需自行抽象线程池 | 原生 `needs { std.tasks.Tasks }` + `provide` 一行切换 |
+### 改变任务粒度
 
----
+在临时练习包里把 [benchmark.blood](starter/benchmark.blood) 的 64 块改成 512 块，同步改输出中的块数，保持总项数和总分不变。再次计时，比较线程创建开销随块数增加的变化。若遇到线程创建回退，单看总分看不出来，可以给原生线程版加上第 14 章的回退计数。
 
-## 课后挑战
+还可以让第 0 块占据一半数据，把其余数据均分给后续块。用 `blood show --docs std.tasks.par_map_dynamic` 查阅动态调度的接口，比较固定分段和动态领取任务时，剩下的小块分别由谁来算。无论怎样调度，第 0 块仍由一个任务独自算完。要缩短它的计算时间，还得把它继续拆开。
 
-做完主流程后，可以在 `starter/` 里试试下面三个小实验：
-
-1. **把块数加到 512 块**：临时把 `starter/benchmark.blood` 里的 `64` 改成 `512`，跑一遍 `blood run --release -- bench`（小心别改 `compare`）。看看 512 条原生线程和任务池的差距拉大到了多少倍？测完记得改回 `64`。
-2. **试试 `par_map_dynamic`**：查一查 `blood show --docs std.tasks.par_map_dynamic`，想一想如果这 64 块成绩长短极不均匀（比如第 1 块占一半数据、其余块都很短），静态分片和工作窃取（work-stealing）各自会怎么表现？
-3. **用 `scope(max_concurrency = 4)` 写一版编译期限流**：在 `starter/pool_tests.blood` 里新增一条测试，用 `scope(max_concurrency = 4) { ... }` + `fork` 算出 `batches(1000, 64)` 的总和 `33800`，体会编译期常量限流和运行期 `for_n_bounded` 的区别。
-
-如果想直接翻看本机任务池 API 的完整签名，可以在 `starter/` 目录运行：
-
-```sh
-blood show std.tasks.PoolTasks
-blood show std.tasks.Task
-blood show std.tasks.par_map
-blood show std.tasks.for_n_bounded
-```
-
----
-
-如果任务的大部分时间都在等网络回包，任务池的并行宽度会限制同时发出的请求数吗？[第 16 章](../16-io-concurrency/)用本地 HTTP 服务来验证。
+[上一章 · 多线程求和](../14-threads/) · [目录](../README.md#章节目录) · [下一章 · 等待网络时谁占着线程](../16-io-concurrency/)

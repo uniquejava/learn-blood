@@ -1,45 +1,45 @@
 namespace lesson09
 
 priv layer Catalog.Fixture: Catalog {
-    fn price() -> u64 { 5000 }
+    fn price() -> u64 { 50 }
 }
 
 test "subtotal only needs a catalog" {
     provide { Catalog.Fixture } {
-        assert subtotal(2) == 10000
+        assert subtotal(2) == 100
     }
 }
 
 test "standard shipping changes at the exact threshold" {
     provide { Shipping.Standard } {
-        assert Shipping.fee(9999) == 600
-        assert Shipping.fee(10000) == 0
+        assert Shipping.fee(99) == 6
+        assert Shipping.fee(100) == 0
     }
 }
 
 test "swap only the catalog to hit the threshold" {
     provide { Catalog.Fixture, Shipping.Standard } {
-        assert total(2) == 10000
+        assert total(2) == 100
     }
 }
 
 test "one checkout function supports both shipping policies" {
     provide { Store } {
-        assert total(2) == 8600
+        assert total(2) == 86
     }
     provide { Catalog.Store, Shipping.Free } {
-        assert total(2) == 8000
+        assert total(2) == 80
     }
 }
 
-// 进阶：在上一层运费的基础上加 200 分，不复制满额规则。
+// 进阶：加急另收 2 元，基础运费沿用原来的规则。
 priv layer Shipping.Express: Shipping needs { Shipping } {
-    fn fee(subtotal: u64) -> u64 { Shipping.fee(subtotal) + 200 }
+    fn fee(subtotal: u64) -> u64 { Shipping.fee(subtotal) + 2 }
 }
 
 test "express wraps the existing shipping rule" {
     provide { Store, Shipping.Express } {
-        assert total(2) == 8800
-        assert total(3) == 12200
+        assert total(2) == 88
+        assert total(3) == 122
     }
 }

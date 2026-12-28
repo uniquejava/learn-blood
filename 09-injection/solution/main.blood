@@ -1,6 +1,6 @@
 namespace lesson09
 
-// 1. 两个契约。全章金额以分为单位。
+// 1. 两个契约。本例只用整数金额，单位为元。
 pub service Catalog {
     fn price() -> u64
 }
@@ -11,12 +11,12 @@ pub service Shipping {
 
 // 2. 一种定价，两种运费策略。
 pub layer Catalog.Store: Catalog {
-    fn price() -> u64 { 4000 }
+    fn price() -> u64 { 40 }
 }
 
 pub layer Shipping.Standard: Shipping {
     fn fee(subtotal: u64) -> u64 {
-        if subtotal >= 10000 { 0 } else { 600 }
+        if subtotal >= 100 { 0 } else { 6 }
     }
 }
 
@@ -38,7 +38,7 @@ priv fn total(quantity: u64) -> u64 needs { CheckoutNeeds } {
 }
 
 priv fn receipt(quantity: u64) -> str needs { CheckoutNeeds } {
-    "共 $quantity 本，实付 ${total(quantity)} 分"
+    "共 $quantity 本，实付 ${total(quantity)} 元"
 }
 
 // 4. 同一段结算逻辑，在两个作用域内选择不同实现。

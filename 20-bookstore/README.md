@@ -1,116 +1,67 @@
-# 20 · 终极综合实战：本地图书订购服务
+# 20 · 本地图书订购服务
 
-[目录](../README.md#章节目录) · [上一章](../19-timeout/) · [练习起点](starter/) · [参考答案](solution/) · [下一章](../21-verify/)
+[目录](../README.md#章节目录) · [上一章](../19-timeout/) · [动手练习](#动手练习) · [下一章](../21-verify/)
 
-走完前 19 章，你手里已经攒齐了一整套 Blood 工程工具箱：JSON 编解码、多文件包、HTTP API 契约、SQLite 参数绑定与事务、作用域依赖注入、显式错误处理、所有权与线性资源、任务池并发、`Shared<Mutex<T>>` 互斥保护以及 `with_timeout` 超时取消。
+Alice 在网上书店买了一本《深入浅出 Blood》。书价 68 元，运费 10 元，合计 78 元。提交订单后，她在结账页面上看到了订单号。书店还会另发一条确认消息，方便她关掉页面后查找这笔订单。
 
-最后一章，我们不再拆成孤立的语法练习，而是把前面学过的所有积木真正拼成一座**本地图书订购服务**：
+本章实现的是结账页面调用的 HTTP 接口。它在同一个事务里扣减库存、保存订单，提交成功后才把订单号和买家姓名交给通知服务。发送确认消息的过程用一个函数模拟。
 
-- **CLI 批量导入中文书目**：读取带中文书名的 `catalog.json`，用参数化 SQL 与事务写进 SQLite（第 03、04、07 章）；
-- **可插拔运费与下游通知**：用 `shareable service` + `layer` 自由切换标准运费 / 免邮活动、极速通知 / 慢速通知，并在锁外给下游通知套上 `with_timeout`（第 09、19 章）；
-- **并发抢购最后一本不超卖**：用 `Shared<Mutex<bsqlite.Database>>` 配合 SQLite 事务，确保两位买家同时抢最后 1 本书时恰好放行 1 单、拒绝 1 单（返回 HTTP `409 Conflict`），模拟写入失败时库存原封不动回滚（第 10、18 章）；
-- **真实可运行的 HTTP 服务**：用 `@derive(http.Api)` 暴露 `GET /books`、`GET /books/{id}`、`POST /orders`，既支持零端口 `http.Call.Loopback` 离线测试，也能直接起服真刀真枪用 `curl` 下单（第 06 章）。
+Alice 提交订单时，请求正文里只有书的编号和买家的名字。
 
-> 本章同时依赖 `http` 与 `bsqlite`，已合并好 `package.lock`（复用第 06、07 章缓存包，可直接离线构建）。
+```http
+POST /orders HTTP/1.1
+Host: 127.0.0.1:18768
+Content-Type: application/json
+Content-Length: 29
 
-## 先看成品效果
-
-默认 `demo` 模式会在内存 SQLite 数据库里一口气演练全部四大验收场景：
-
-```text
-imported=3 title=深入浅出 Blood
-race succeeded=1 OutOfStock=1 total_cents=7800 stock=0
-rollback book_id=2 stock=5
-timeout book_id=3 notified=false stock=1
+{"book_id":1,"buyer":"Alice"}
 ```
 
-四行输出对应四道硬指标：
+书店返回 `201 Created` 和一张订单回执。接口用分表示金额，`7800` 就是 Alice 应付的 78 元。
 
-1. **中文导入**：成功导入 `catalog.json` 中的 3 本中文书，1 号书为《深入浅出 Blood》（68.00 元，库存 1）。
-2. **并发抢购最后一本**：`Alice` 与 `Bob` 同时抢 1 号书——标准运费满 80 元包邮、不足加收 10 元，最终恰好 1 人以 `7800` 分成交、1 人收到 `.OutOfStock`，库存归零 `stock=0`。
-3. **异常事务回滚**：2 号书《并发编程实战》（库存 5）在扣减库存后模拟写入故障，事务自动回滚，`stock` 稳稳保持 `5`。
-4. **下游通知超时不拖死订单**：3 号书《SQLite 权威指南》下单时注入慢速通知 `SlowNotifier(200)` 配合 30 ms 超时，订单照常扣库落库，下游通知及时取消返回 `notified=false`，绝不拖垮主流程或留下孤儿任务。
-
-想先体验成品（包括把目录导入本地 SQLite 文件并起 HTTP 服务），可以在 `solution/` 里运行：
-
-```sh
-cd 20-bookstore/solution
-blood run
-blood run -- import catalog.json bookstore.db
-blood run -- serve bookstore.db
+```json
+{
+  "order_id": 1,
+  "book_id": 1,
+  "title": "深入浅出 Blood",
+  "buyer": "Alice",
+  "total_cents": 7800,
+  "notified": true
+}
 ```
 
-另开一个终端试试直接请求本地服务（试完按 `Ctrl+C` 停服，生成的 `bookstore.db` 已被 `.gitignore` 忽略）：
+`order_id` 是书店保存订单时生成的编号。为了把通知结果也写进回执，书店会等通知服务一小段时间。这里的 `notified` 为 `true`，表示发送操作按时完成。即使等到超时，页面仍能显示订单号，只是 `notified` 会变成 `false`。
 
-```sh
-curl -s http://127.0.0.1:18768/books
-curl -s -i -X POST http://127.0.0.1:18768/orders \
-  -H 'content-type: application/json' \
-  -d '{"book_id":1,"buyer":"Alice"}'
-# 再买一次同一本（库存已归 0），应返回 409 Conflict：
-curl -s -i -X POST http://127.0.0.1:18768/orders \
-  -H 'content-type: application/json' \
-  -d '{"book_id":1,"buyer":"Bob"}'
+保存订单失败，已经扣掉的库存得还回去。如果订单已保存，只是确认消息没能按时发出，订单依然有效，库存也就不能再加回去。
+
+## 书价和库存由书店决定
+
+客户端没有提交金额。书店按 `book_id` 从自己的目录里查书价和库存，再按当时的配送规则计算运费。初始目录中有三种书。
+
+| 编号 | 书名 | 单价 | 库存 |
+|---|---|---:|---:|
+| 1 | 深入浅出 Blood | 68 元 | 1 |
+| 2 | 并发编程实战 | 89 元 | 5 |
+| 3 | SQLite 权威指南 | 59 元 | 2 |
+
+程序启动时，可以从一份 JSON 数组导入这些书。第一条记录如下。
+
+```json
+{"id":1,"title":"深入浅出 Blood","price_cents":6800,"stock":1}
 ```
 
-体验完记得回到 `20-bookstore/`，我们从 `starter/` 起步，分 4 步亲手把整座图书订购服务搭建起来。
-
----
-
-## 准备工作：认识目录结构并确认起点
-
-打开 [20-bookstore/](.) 目录，看看这个同 `namespace lesson20` 多文件包的分层结构：
-
-```text
-starter/
-├── package.blood         包清单（依赖 http 与 bsqlite）
-├── package.lock          合并后的依赖锁文件
-├── catalog.json          带中文书名的示例图书目录
-├── models.blood          已保留：Book、OrderRequest、OrderReceipt、StoreError
-├── store.blood           Step 1：建表、批量导入、查询与事务性扣库下单
-├── shipping.blood        Step 2：运费策略与带超时的下游通知 service/layer
-├── service.blood         Step 3：锁外通知下单、HTTP 状态映射与 BookstoreApi
-├── main.blood            Step 4：demo 四大场景验收与 import/serve 命令入口
-└── bookstore_tests.blood 8 条按 step1–step3 分组的全链路单元测试
-```
-
-先进入 `starter/`，确认初始环境是通的：
-
-```sh
-cd 20-bookstore/starter
-blood check
-blood test --list
-```
-
-你会看到 `ok: check`，以及列出的 8 条分步测试：
-
-- `@tag("step1")`：`import preserves Chinese titles, prices and stock in id order`、`a bad row rolls back earlier upserts in the same catalog`、`failure after deduction rolls back stock and leaves no order`
-- `@tag("step2")`：`shipping policies agree at the threshold and differ below it`、`a fast notifier completes and a slow one cancels promptly`
-- `@tag("step3")`：`HTTP loopback lists books, creates an order and rejects a second order`、`two buyers race for the last copy and only one order commits`、`notification runs after unlock and timeout keeps the committed order`
-
-> **动手前先跑一次 `blood test --tag step1` 看到 3 条全红是正常的，每完成一步让对应标签全绿再往下走。**
-
-如果中途卡壳，随时可以对照 [solution/](solution/)。
-
----
-
-## Step 1：在 `store.blood` 实现 SQLite 存储层与事务回滚
-
-先打好数据底座：建表、导入中文 JSON 目录、查询书目，以及最核心的 `reserve_and_record`——在同一个 SQLite 事务里完成“查库存 → 扣库存 → 写订单”，任何一步出错全部回滚。
-
-### 改哪里
-
-打开 [starter/store.blood](starter/store.blood)，补全带 `// TODO(Step 1)` 注释的五个函数（顺手添加 `integer`、`number`、`read_book` 和 `Rejected` 辅助定义）。
-
-### 写什么
+和[第 03 章的配置](../03-config/)一样，给结构体加上 `@derive(std.Json)` 就能按字段名解码。这里的 `Book` 比第 06 章多了价格和库存两个字段。
 
 ```rust
-pub fn init_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = db.exec("CREATE TABLE IF NOT EXISTS books(id INTEGER PRIMARY KEY, title TEXT NOT NULL, price_cents INTEGER NOT NULL, stock INTEGER NOT NULL)")?
-    let _ = db.exec("CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, book_id INTEGER NOT NULL, buyer TEXT NOT NULL, total_cents INTEGER NOT NULL)")?
-}
+@derive(std.Json)
+pub struct Book { id: u64, title: str, price_cents: u64, stock: u64 }
+```
 
-// SQLite INTEGER is signed, including when a value comes from JSON.
+解码成功的记录还要写入 SQLite 的 `books` 表。`Book` 里三个数字都是 `u64`，SQLite 的整数却是有符号的 64 位数。要是第二本书的价格超出了这个范围，第一本书该不该留下？
+
+我们希望这批记录要么全部写入，要么一条也不改。为此，`import_catalog` 先解码全部记录，再把所有写入放在同一个事务里。这里直接使用 SQLite 驱动 `bsqlite` 提供的连接 `db`。
+
+```rust
 priv fn integer(value: u64) -> bsqlite.OwnedVal fails { bsqlite.Error } {
     if value > std.i64.MAX.to_u64() { fail .IntegerOverflow }
     .Int(value.to_i64())
@@ -127,7 +78,45 @@ pub fn import_catalog(mut db: bsqlite.Database, json_text: str) -> u64
         books.len()
     } catch { err => fail .Db(err) }
 }
+```
 
+`integer` 先检查数值范围，再用 `.Int` 把合法整数包装成可以绑定到 SQL 占位符的 `bsqlite.OwnedVal`。书名则用 `.text` 包装。参数的顺序和[第 07 章](../07-sqlite/)一样，要与 SQL 中的问号一一对应。
+
+`db.transaction` 把本次事务使用的连接作为 `mut tx` 传给闭包。闭包正常返回就提交，沿失败路径退出就回滚。第一处 `catch` 把解码错误包装为 `.BadJson`，第二处把事务错误包装为 `.Db`。它们都属于书店对外报告的 `StoreError`。
+
+```rust
+pub enum StoreError {
+    NotFound,
+    OutOfStock,
+    Db(bsqlite.Error),
+    BadJson(std.json.Bad),
+    Io(std.sys.IoError),
+}
+```
+
+`.Io` 保留读目录文件时的错误。没有这本书和有书却没库存也得分开，前者是 `.NotFound`，后者是 `.OutOfStock`。
+
+损坏的 JSON 在事务开始前就会被拒绝。若第一本书已经更新，第二本书的价格却超过了 `i64` 的上限，`integer` 报告的错误就会让事务回滚，撤销对第一本书的修改。
+
+表 `books` 用 `id` 作主键。`INSERT OR REPLACE` 遇到已有编号会替换整条记录，包括库存。所以程序只在空书表上自动导入初始目录。否则每重启一次，Alice 买走的书就又回到架上了。
+
+### 从一行 SQL 结果读出书价
+
+下单只需要查一本书。先检查编号能否表示为 SQLite 整数。若编号超过 `i64` 上限，这个库里不可能有对应的书。
+
+```rust
+pub fn get_book(mut db: bsqlite.Database, id: u64) -> Book needs { std.sys.Fs } fails { StoreError } {
+    if id > std.i64.MAX.to_u64() { fail .NotFound }
+    let rows = db.query_params("SELECT id, title, price_cents, stock FROM books WHERE id = ?",
+        [.Int(id.to_i64())]) catch { err => fail .Db(err) }
+    if rows.is_empty() { fail .NotFound }
+    read_book(rows, 0) catch { err => fail .Db(err) }
+}
+```
+
+`query_params` 绑定编号，返回一张结果表。没有行是 `.NotFound`，执行查询失败则是 `.Db`。本章自行解码，和第 07 章的按列名映射不同，`read_book` 要按 `SELECT` 里的顺序取值。
+
+```rust
 priv fn number(rows: bsqlite.RowSet, row: u64, col: u64) -> u64 fails { bsqlite.Error } {
     let .Some(cell) = rows.cell(row, col) else { fail .Mismatch }
     let value = cell.as_i64() ?? fail .Mismatch
@@ -144,25 +133,44 @@ priv fn read_book(rows: bsqlite.RowSet, row: u64) -> Book fails { bsqlite.Error 
         stock: number(rows, row, 3)?,
     }
 }
+```
 
-pub fn list_books(mut db: bsqlite.Database) -> Vec<Book> needs { std.sys.Fs } fails { StoreError } {
-    try {
-        let rows = db.query("SELECT id, title, price_cents, stock FROM books ORDER BY id ASC")?
-        let books: Vec<Book> = []
-        for i in 0..rows.len() { books.push(read_book(rows, i)?) }
-        books
-    } catch { err => fail .Db(err) }
+`rows.cell(row, col)` 可能找不到单元格，找到了也可能不是预期的类型。`let .Some(cell) = ... else` 和 `?? fail .Mismatch` 分别处理这两种情况。即使列里确实是整数，也要在转为 `u64` 之前拒绝负数。以后如果调整查询的列顺序，这里也要一起调整。
+
+## 最后一本书只能记在一笔订单上
+
+Alice 买走的是书店里最后一本《深入浅出 Blood》。如果 Bob 也刚好看到了「库存 1」，两位顾客都能发出下单请求。页面上的库存只能说明他们浏览时看到了什么，能不能成交还得看扣减库存的那一刻。
+
+先看数据库里决定能否扣减的语句。
+
+```sql
+UPDATE books SET stock = stock - 1 WHERE id = ? AND stock > 0
+```
+
+把 `stock > 0` 放进 `UPDATE` 的条件，数据库只会在仍有库存时扣减。主键相同的行最多一条，所以影响一行表示成功，影响零行就不能继续创建订单。
+
+扣完库存还没结束。假如写订单时出错，书店就会少一本书，却找不到对应的买家。两次写入必须放进同一个事务。
+
+章首两段 JSON 在程序中分别对应 `OrderRequest` 和 `OrderReceipt`。每次请求只买一本书。书店在 `orders` 表里保存书号、买家和应付金额，由数据库分配订单号。回执还带上书名和本次通知的结果。
+
+```rust
+@derive(std.Json)
+pub struct OrderRequest { book_id: u64, buyer: str }
+
+@derive(std.Json)
+pub struct OrderReceipt {
+    order_id: u64,
+    book_id: u64,
+    title: str,
+    buyer: str,
+    total_cents: u64,
+    notified: bool,
 }
+```
 
-pub fn get_book(mut db: bsqlite.Database, id: u64) -> Book needs { std.sys.Fs } fails { StoreError } {
-    if id > std.i64.MAX.to_u64() { fail .NotFound }
-    let rows = db.query_params("SELECT id, title, price_cents, stock FROM books WHERE id = ?",
-        [.Int(id.to_i64())]) catch { err => fail .Db(err) }
-    if rows.is_empty() { fail .NotFound }
-    read_book(rows, 0) catch { err => fail .Db(err) }
-}
+运费由书店算好后通过 `shipping_cents` 传给这个函数。以 Alice 的订单为例，这个参数的值是 1000 分。为了验证刚才担心的写入失败，函数还留了一个测试开关 `fail_after_deduct`。正常下单时它是 `false`。
 
-// Keep domain rejections distinct from SQL errors across the transaction boundary.
+```rust
 priv struct Rejected { reason: StoreError }
 
 pub fn reserve_and_record(mut db: bsqlite.Database, req: OrderRequest, shipping_cents: u64,
@@ -190,35 +198,29 @@ pub fn reserve_and_record(mut db: bsqlite.Database, req: OrderRequest, shipping_
 }
 ```
 
-### 为什么这样写
+沿着 Alice 的请求走一遍。`get_book` 查到库存 1，`UPDATE` 改成 0。书价 6800 分，加运费 1000 分。写入 `orders` 后，在同一连接上用 `last_insert_rowid()` 取得刚生成的订单号，构造回执。此时 `notified` 仍是 `false`，还没有调用通知服务。
 
-1. **守住 JSON `u64` 到 SQLite 有符号 `INTEGER` 的边界**：SQLite 的整数列是 64 位有符号整数，用 `integer()` 显式校验 `value <= std.i64.MAX`，如果 JSON 里混进超出范围的脏数据，整个 `import_catalog` 事务都会原子回滚，绝不会导入一半好数据、一半坏数据！
-2. **用 `Rejected { reason }` 跨过 `db.transaction` 保留领域错误**：`bsqlite.Database.transaction` 只要闭包内发生 `fail` 就会自动执行 `ROLLBACK` 并把错误抛出来。把业务拒绝（`.NotFound`、`.OutOfStock`）包进 `Rejected` 抛出，既能享受自动回滚，又不会在 `catch` 时和真正的数据库故障 `bsqlite.Error` 混为一谈。
-3. **参数绑定防注入、原样保留中文与单引号**：书名 `"深入浅出 Blood"` 或带单引号的 `"O'Reilly"` 全都走 `bsqlite.OwnedVal.text(...)` 参数绑定，零拼接 SQL。
+计算应付金额前那条减法和导入时的范围检查有关。书价已经来自非负的 SQLite 整数，必然不超过 `std.i64.MAX`。先算还能加多少钱，再比较运费，就不用冒险先计算一个可能越界的总价。
 
-### 怎么验证
+### 客户端怎样区分缺货和数据库故障？
 
-在 `20-bookstore/starter` 目录下运行第 1 步的 3 条测试：
+缺货和数据库写入失败都会让事务回滚。前一种情况，客户端可以告诉顾客这本书已经售完。后一种情况，书店连订单都没能保存，客户端没有理由把书标成售罄。
 
-```sh
-blood test --tag step1
-```
+`get_book` 已经把查询错误翻译成了 `StoreError`，而 `tx.exec_params` 还会直接报告 `bsqlite.Error`。为了在事务外区分这两类错误，程序把已有的 `StoreError` 临时包进 `Rejected`。外面的 `catch` 拆出 `reason` 原样返回。这样缺货仍然是 `.OutOfStock`，只有尚未转换的数据库错误才需要包装成 `.Db`。
 
-预期 3 条测试全部通过，验证中文目录导入、坏行整批回滚以及扣库后故障回滚。
+把 `fail_after_deduct` 设为 `true`，程序就会在扣完库存、插入订单之前报告一次 I/O 错误。用库存为 5 的《并发编程实战》做这个实验，事务内曾经有过 4 本，退出后再查仍是 5 本，订单表里也没有新记录。
 
----
+## 事务提交之后再发通知
 
-## Step 2：在 `shipping.blood` 实现可插拔运费与带超时的下游通知
+刚才那笔 10 元运费是怎么算出来的？这家书店满 80 元包邮，否则收 10 元。Alice 买的书定价 68 元，差 12 元才够包邮。这里沿用[第 09 章](../09-injection/)替换运费规则的办法，金额统一用分表示。
 
-这一步把[第 09 章](../09-injection/)的依赖注入和[第 19 章](../19-timeout/)的 `with_timeout` 结合起来。注意一个关键修饰词：`pub shareable service`——因为后面第 3 步会有多个并发买家在 `fork` 里同时调用 `Shipping` 和 `Notifier`，服务声明必须带 `shareable`，才能安全地跨并发任务共享！
-
-### 改哪里
-
-打开 [starter/shipping.blood](starter/shipping.blood)，找到带 `// TODO(Step 2)` 注释的四个 `layer` 实现和 `notify_with_timeout` 函数。
-
-### 写什么
+写订单之前，程序调用 `Shipping` 算运费。写入订单时就能拿到订单号，但要等事务成功提交，才能让 `Notifier` 把这个号码发给顾客。把它们分开，测试时就能只换通知的实现来模拟超时，原来的运费规则照常生效。
 
 ```rust
+pub shareable service Shipping {
+    fn fee_cents(price_cents: u64) -> u64
+}
+
 pub layer StandardShipping: Shipping {
     fn fee_cents(price_cents: u64) -> u64 {
         if price_cents >= 8000 { 0 } else { 1000 }
@@ -229,6 +231,16 @@ pub layer FreeShipping: Shipping {
     fn fee_cents(_price_cents: u64) -> u64 { 0 }
 }
 
+pub shareable service Notifier {
+    fn notify(order_id: u64, buyer: str) fails { std.tasks.Cancelled }
+}
+```
+
+这里多了 `shareable`。两个顾客的下单任务会通过 `fork` 并发调用这些服务，声明为可共享后，子任务才能使用外层提供的实现。运费规则只读价格，通知服务接收已生成的订单号和买家姓名。
+
+为了观察通知的快慢，示例使用两个模拟实现。`FastNotifier` 立即完成，`SlowNotifier(200)` 等待 200 毫秒。它们都不会向真实顾客发送消息。等待的上限由调用方给出。
+
+```rust
 pub layer FastNotifier: Notifier {
     fn notify(_order_id: u64, _buyer: str) {}
 }
@@ -252,44 +264,9 @@ pub fn notify_with_timeout(order_id: u64, buyer: str, timeout_ms: i64) -> bool
 }
 ```
 
-### 为什么这样写
+[第 19 章](../19-timeout/)里，超时会让下载失败。这里超时的是通知操作，订单在那之前就已经提交。因此 `catch` 只把超时或取消转换成 `false`，让调用方能把通知结果写回回执。
 
-1. **把 `needs { std.tasks.Tasks }` 放在 `SlowNotifier` 层上，而不是污染接口**：`Notifier` 服务签名本身只声明 `fails { std.tasks.Cancelled }`，快实现 `FastNotifier` 完全不依赖调度器，只有真正要 `sleep` 的 `SlowNotifier` 才在 `layer` 头声明 `needs { std.tasks.Tasks }`。
-2. **超时降级不拖垮订单**：下游发通知（如邮件/短信）属于非核心副作用，一旦超出 `timeout_ms`，`with_timeout` 会立刻取消并收口慢任务，返回 `false` 记入回执 `receipt.notified`，绝不让已扣款的订单一直卡死。
-
-### 怎么验证
-
-运行第 2 步的 2 条测试：
-
-```sh
-blood test --tag step2
-```
-
-预期 2 条测试全部通过（校验满 80 元包邮边界，以及 `SlowNotifier(200)` 在 25 ms 超时下迅速取消返回 `false`）。
-
----
-
-## Step 3：在 `service.blood` 实现锁外通知下单、HTTP 状态映射与 `LiveBookstore`
-
-先看清一条高并发服务里最值钱的架构边界：
-
-```text
-买家请求 ──► 获取 Shared<Mutex<Database>> 锁
-              ├── 查书价、算 Shipping.fee_cents
-              └── SQLite 事务：扣库存 + 写 orders（微秒级提交）
-           ◄── 释放 Mutex 锁！
-           ──► 锁外调用 notify_with_timeout(...)（即使慢 200ms 也不挡住其他买家！）
-```
-
-把慢速 I/O（下游通知）挪到**解锁之后**再执行，意味着在并发调用 `place_order` 时（比如 `race_last_copy` 或多工人并发场景），哪怕某个买家的短信通知卡了 30 ms，数据库互斥锁早已放开，其他并发任务查询书目或抢购别的书完全不被锁住！`bookstore_tests.blood` 里还专门写了一个 `ProbeNotifier`，在通知被调用的那一瞬间用 `Shared.try_with_mutex(db)` 探测锁是不是已经释放、事务是不是已经提交。
-
-> **小提示**：本章 `cmd_serve` 为了让代码保持像[第 06 章](../06-api/)那样紧凑易读，直接用了单事件循环的 `http.serve(18768)`；如果在真实生产环境里需要把慢速下游通知接入并发 HTTP 请求，只需结合[第 16 章](../16-io-concurrency/)的 `http.BoundServer` + `http.WorkerPool` 把处理器派发给工作线程池即可。
-
-### 改哪里
-
-打开 [starter/service.blood](starter/service.blood)，补全带 `// TODO(Step 3)` 注释的 `place_order`、`impl http.Status for StoreError` 和 `LiveBookstore`。
-
-### 写什么
+把这两次调用放回 `place_order`。这里还有一个和[第 18 章](../18-mutex/)类似的问题。服务只打开了一个数据库连接，多个请求都要用它。如果等通知时还占着连接，下一位顾客连查书都得等。
 
 ```rust
 pub fn place_order(db: view std.sync.Shared<std.sync.Mutex<bsqlite.Database>>, req: OrderRequest,
@@ -304,7 +281,55 @@ pub fn place_order(db: view std.sync.Shared<std.sync.Mutex<bsqlite.Database>>, r
     receipt.notified = notify_with_timeout(receipt.order_id, receipt.buyer, notify_timeout_ms)
     receipt
 }
+```
 
+参数类型里的 `view` 表示函数只借用共享句柄。`with_mutex` 让使用这份句柄的任务轮流访问同一个连接。这里两次查同一本书，各有用途。第一次把查到的书价交给 `Shipping` 计算运费。第二次在 `reserve_and_record` 的事务内读取库存和书价，用于扣减库存和写入订单。`reserve_and_record` 成功返回时事务已经提交，离开闭包时锁也释放了。
+
+锁和事务解决的是两件不同的事。锁让两个任务不能同时使用这一个连接。事务保证即使第二次写入失败，第一次写入也会撤销。只有锁，没有事务，写订单失败时仍然可能丢失库存。
+
+`notify_with_timeout` 写在闭包外。假设 Bob 买一本《SQLite 权威指南》，通知需要 200 毫秒，书店只愿意等 30 毫秒。等候通知期间，其他顾客照常使用数据库。最后 Bob 拿到的回执上 `notified` 为 `false`，库存从 2 减到了 1。
+
+这个布尔值只记录本次调用的结果。示例没有持久化通知状态，也没有实现重试。把通知放在提交之后，还会留下一个需要单独处理的故障情形。若进程在提交后、调用通知前退出，数据库里有订单，却没有任何待发送记录。
+
+## 两位顾客同时下单
+
+现在让 Alice 和 Bob 在同一个新建的书店里争购 1 号书。
+
+```rust
+priv fn race_last_copy(db: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>)
+    -> Vec<Result<OrderReceipt, StoreError>> needs { Shipping, Notifier, std.tasks.Tasks, std.sys.Fs } {
+    scope {
+        let alice = fork { try place_order(db, OrderRequest { book_id: 1, buyer: "Alice" }, 250, false) }
+        let bob = fork { try place_order(db, OrderRequest { book_id: 1, buyer: "Bob" }, 250, false) }
+        [std.tasks.Task.join_ok(move alice), std.tasks.Task.join_ok(move bob)]
+    }
+}
+```
+
+两个任务分别把业务失败捕获成 `Result`，所以 `join_ok` 能拿回两份结果，包括缺货的那一份。向量依次放 Alice 和 Bob 的结果。等待 Alice 的任务时，Bob 的任务已经发出，完全可能由 Bob 先拿到锁。
+
+如果 Alice 先成交，Bob 随后看到库存 0，得到 `.OutOfStock`。反过来也一样。于是测试不必指定赢家。核对一次成功、一次缺货、最终库存为 0，再查询 `orders` 确认只有一行，才能说明扣减和记账吻合。
+
+锁是否真的在通知前释放，还能单独验证。把模拟通知换成一个尝试取得同一把锁的实现。
+
+```rust
+priv layer ProbeNotifier(db: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>): Notifier {
+    fn notify(order_id: u64, _buyer: str) {
+        let ready = std.sync.Shared.try_with_mutex(db) { mut conn =>
+            !conn.is_in_transaction() && conn.last_insert_rowid().to_u64() == order_id
+        }
+        assert ready == .Some(true)
+    }
+}
+```
+
+`try_with_mutex` 在拿不到锁时直接返回 `.None`。断言要求得到 `.Some(true)`，既要能取得锁，还要确认事务已结束，连接上最后插入的编号正是本次通知的订单号。这个测试单独运行一笔订单，检查的就是调用顺序。多个订单并发时，不能拿连接上最近一次插入的编号代替回执里的订单号。
+
+## 把下单结果交给 HTTP 客户端
+
+[第 06 章](../06-api/)已经用 `@derive(http.Api)` 声明过查询接口。这里增加一个 `POST`，把请求正文解码为 `OrderRequest`，成功时返回 201。
+
+```rust
 impl http.Status for StoreError {
     fn status(err: Self) -> u16 {
         match err {
@@ -315,9 +340,24 @@ impl http.Status for StoreError {
         }
     }
 }
+
+@derive(http.Api)
+pub service BookstoreApi {
+    @http.get(path: "/books")
+    fn list() -> Vec<Book> fails { StoreError }
+
+    @http.get(path: "/books/{id}")
+    fn get(id: u64) -> Book fails { StoreError }
+
+    @http.post(path: "/orders", status: 201)
+    @http.body(req)
+    fn create_order(req: OrderRequest) -> OrderReceipt fails { StoreError }
+}
 ```
 
-以及 `LiveBookstore` 层：
+`impl http.Status for StoreError` 把业务结果翻译成客户端认识的状态码。不存在的编号返回 404，已售完的书返回 409，数据库和文件错误返回 500。`.BadJson` 映射到 422，这条映射针对业务层返回的错误。请求还没进入业务函数就被框架拒绝时，响应由框架决定。
+
+`LiveBookstore` 保存数据库句柄和通知的等待上限。它把两个读取操作交给查询函数，把创建订单交给 `place_order`。来自客户端的真实请求总是关闭模拟故障开关。
 
 ```rust
 pub layer LiveBookstore(db: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>,
@@ -336,126 +376,52 @@ pub layer LiveBookstore(db: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>,
 }
 ```
 
-### 为什么这样写
+回到 Alice 的订单。HTTP 入口选用 `StandardShipping` 和 `FastNotifier`，把等待上限设为 100 毫秒。普通配送收 10 元，模拟通知立即完成，所以回执里 `total_cents` 是 7800，`notified` 是 `true`。客户端看到 `201 Created` 就可以显示订单号和应付金额。即使换成慢通知，回执里的 `notified` 变成 `false`，也不该重新提交购买请求。
 
-1. **一行 `impl http.Status for StoreError` 打通 REST 状态码**：只要为错误枚举实现 `http.Status`，`@derive(http.Api)` 就会自动把领域错误映射成标准 `application/problem+json` 响应：
+## 动手练习
 
-   | 请求与场景 | HTTP 状态码 |
-   |---|---:|
-   | `GET /books` / `GET /books/1` | `200 OK` |
-   | `GET /books/99` 或为不存在的书下单 | `404 Not Found` |
-   | `POST /orders` 下单成功 | `201 Created` |
-   | `POST /orders` 买到已售罄的书（`.OutOfStock`） | `409 Conflict` |
-   | `POST /orders` 请求体 JSON 格式非法 | `422 Unprocessable Content` |
-
-2. **`LiveBookstore` 接收隐式借用的 `Shared<Mutex<Database>>`**：所有 HTTP 路由处理器共享同一个受互斥锁保护的连接，既能用 `http.Call.Loopback` 零端口测完，也能直接交给 `http.serve(18768)` 跑成真实服务。
-
-### 怎么验证
-
-运行第 3 步的 3 条测试：
+从仓库根目录进入[练习包](starter/)。[模型](starter/models.blood)、[目录数据](starter/catalog.json)、[测试](starter/bookstore_tests.blood)和 [HTTP、SQLite 依赖](starter/package.blood)都已准备好。
 
 ```sh
-blood test --tag step3
+cd 20-bookstore/starter
+blood check
+blood test --list
+blood test --tag step1
 ```
 
-预期 3 条测试全部变绿：
+起点可以通过静态检查，列出 8 条测试，第一组 3 条都失败。
 
-- `"HTTP loopback lists books, creates an order and rejects a second order"`（验证 `200` / `201` / `404` / `409` 全链路）
-- `"two buyers race for the last copy and only one order commits"`（两人并发抢 1 本库存，1 成 1 拒，库存归 0）
-- `"notification runs after unlock and timeout keeps the committed order"`（用 `ProbeNotifier` 验证通知开始前锁已释放且事务已提交，超时后订单照常留存）
+### 先让三个部分分别通过测试
 
----
+| 位置 | 实现与验收 | 命令 |
+|---|---|---|
+| [store.blood](starter/store.blood) 的 Step 1 | 建表、导入、按编号排序列出图书、查单本书、提交订单。验证导入中途失败和扣减后失败都能回滚 | `blood test --tag step1`，3 条 |
+| [shipping.blood](starter/shipping.blood) 的 Step 2 | 核对 79.99 元和 80 元的运费，保留免邮实现，分别模拟立即完成和超时 | `blood test --tag step2`，2 条 |
+| [service.blood](starter/service.blood) 的 Step 3 | 组织下单流程，实现状态映射和 API。核对回环响应、并发争购和锁外通知 | `blood test --tag step3`，3 条 |
 
-## Step 4：在 `main.blood` 实现 `demo` 与 `cmd_import`
+建表时，`books` 需要 `id INTEGER PRIMARY KEY`、`title TEXT`、`price_cents INTEGER` 和 `stock INTEGER`。`orders` 的主键用 `id INTEGER PRIMARY KEY AUTOINCREMENT`，另存 `book_id INTEGER`、`buyer TEXT` 和 `total_cents INTEGER`。非主键字段都要求 `NOT NULL`。服务可能多次启动，两条语句都用 `CREATE TABLE IF NOT EXISTS`。可以自行补上正文里的转换函数和 `Rejected` 类型。
 
-最后把整套服务串联进命令行入口！`main.blood` 里已经为你准备好了并发抢购辅助函数 `race_last_copy`、目录加载函数 `load_catalog`、`cmd_serve` 服务端启动逻辑和 `main()` 命令行分发器。
+### 让入口重现三种结果
 
-### 改哪里
+在 [main.blood](starter/main.blood) 的 Step 4 补全 `demo` 和 `cmd_import`。这一步没有单独的测试标签。
 
-打开 [starter/main.blood](starter/main.blood)，找到带 `// TODO(Step 4)` 注释的 `demo` 和 `cmd_import`。
-
-### 写什么
-
-```rust
-priv fn demo() needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
-    fails { bsqlite.Error, StoreError, std.sys.IoError, std.Malformed } {
-    let db = std.sync.Shared.new_mutex(bsqlite.Database.open_memory_rw()?)
-    defer std.sync.Shared.release_mutex_with(move db, { move conn => bsqlite.Database.close(move conn) })
-
-    let imported = std.sync.Shared.with_mutex(db) { mut conn =>
-        init_schema(mut conn)?
-        load_catalog(mut conn, "catalog.json")?
-    }
-    let first = std.sync.Shared.with_mutex(db) { mut conn => get_book(mut conn, 1)? }
-    std.sys.Stdio.write_out("imported=$imported title=${first.title}\n")?
-
-    provide { StandardShipping, FastNotifier } {
-        let results = race_last_copy(db)
-        let succeeded: u64 = 0
-        let rejected: u64 = 0
-        let total_cents: u64 = 0
-        for result in move results {
-            match result {
-                .Ok(receipt) => {
-                    succeeded += 1
-                    total_cents = receipt.total_cents
-                },
-                .Err(.OutOfStock) => rejected += 1,
-                .Err(err) => fail err,
-            }
-        }
-        let last = std.sync.Shared.with_mutex(db) { mut conn => get_book(mut conn, 1)? }
-        assert succeeded == 1 && rejected == 1 && total_cents == 7800 && last.stock == 0
-        std.sys.Stdio.write_out("race succeeded=$succeeded OutOfStock=$rejected total_cents=$total_cents stock=${last.stock}\n")?
-
-        let req = OrderRequest { book_id: 2, buyer: "Alice" }
-        let failed = try place_order(db, req, 100, true)
-        let second = std.sync.Shared.with_mutex(db) { mut conn => get_book(mut conn, 2)? }
-        assert failed is .Err(.Db(.Io)) && second.stock == 5
-        std.sys.Stdio.write_out("rollback book_id=2 stock=${second.stock}\n")?
-    }
-
-    provide { StandardShipping, SlowNotifier(200) } {
-        let receipt = place_order(db, OrderRequest { book_id: 3, buyer: "Bob" }, 30, false)?
-        let third = std.sync.Shared.with_mutex(db) { mut conn => get_book(mut conn, 3)? }
-        assert !receipt.notified && third.stock == 1
-        std.sys.Stdio.write_out("timeout book_id=3 notified=${receipt.notified} stock=${third.stock}\n")?
-    }
-}
-
-priv fn cmd_import(path: str, db_path: str) needs { std.sys.Fs, std.sys.Stdio }
-    fails { bsqlite.Error, StoreError, std.sys.IoError, std.Malformed } {
-    let conn = bsqlite.Database.open_rw(db_path)?
-    defer bsqlite.Database.close(move conn)
-    init_schema(mut conn)?
-    let imported = load_catalog(mut conn, path)?
-    std.sys.Stdio.write_out("imported=$imported\n")?
-}
-```
-
-### 为什么这样写
-
-留意 `demo` 开头那一行极其优雅的线性资源清理：
+`demo` 用 `bsqlite.Database.open_memory_rw()` 创建内存库，把连接放进 `Shared.new_mutex`。退出时用 `defer` 安排释放，最后一份句柄由 `release_mutex_with` 交给关闭连接的函数。下面是初始化部分。
 
 ```rust
 let db = std.sync.Shared.new_mutex(bsqlite.Database.open_memory_rw()?)
 defer std.sync.Shared.release_mutex_with(move db, { move conn => bsqlite.Database.close(move conn) })
+
+let imported = std.sync.Shared.with_mutex(db) { mut conn =>
+    init_schema(mut conn)?
+    load_catalog(mut conn, "catalog.json")?
+}
 ```
 
-`bsqlite.Database` 本身需要显式 `close`，外层又包了一层线性 `Shared<Mutex<...>>`。用 `Shared.release_mutex_with` 挂上释放回调，无论 `demo` 正常结束还是中途出错返回，都会在最后一份引用归零时自动调用 `bsqlite.Database.close(move conn)`，两层线性资源一次收得干干净净！
-
-### 怎么验证
-
-在 `20-bookstore/starter` 目录下依次检查并跑通 `demo` 和 `import`：
+三种情形各用一本书。给 1 号书使用普通运费和快速通知，调用 `race_last_copy`。给 2 号书打开 `fail_after_deduct`。给 3 号书提供 `SlowNotifier(200)`，把等待上限设为 30 毫秒。每次都重新读取库存。
 
 ```sh
-blood check
 blood run
-blood run -- import catalog.json bookstore.db
-rm -f bookstore.db
 ```
-
-预期 `blood run` 输出全部四行验收报告：
 
 ```text
 imported=3 title=深入浅出 Blood
@@ -464,53 +430,42 @@ rollback book_id=2 stock=5
 timeout book_id=3 notified=false stock=1
 ```
 
----
-
-## 最终验收
-
-在 `20-bookstore/starter/` 目录下跑完所有门禁检查：
+`cmd_import` 则用 `open_rw(db_path)` 打开文件数据库，建表、调用已有的 `load_catalog` 并打印导入条数。单独持有连接时用 `defer bsqlite.Database.close(move conn)` 关闭即可。
 
 ```sh
 blood test
 blood check
-blood lint models.blood
-blood lint store.blood
-blood lint shipping.blood
-blood lint service.blood
-blood lint main.blood
-blood lint bookstore_tests.blood
+for f in models.blood store.blood shipping.blood service.blood main.blood bookstore_tests.blood; do blood lint "$f"; done
 blood build
+for f in store.blood shipping.blood service.blood main.blood; do diff -u "$f" "../solution/$f"; done
 ```
 
-8 条测试、六个 `.blood` 文件 lint 与构建全绿后，回到 `20-bookstore/` 对比 `starter/` 与 `solution/`：
+### 让两次运行共享一个数据库
+
+用一个新目录存放本次练习的数据库，避免重置已售出的库存。导入命令应打印 `imported=3`。
 
 ```sh
-cd ..
-diff -ru starter solution
+db_dir=$(mktemp -d)
+./lesson20 import catalog.json "$db_dir/bookstore.db"
+./lesson20 serve "$db_dir/bookstore.db"
 ```
 
----
+服务运行期间，先查一次目录，再让两位顾客先后提交订单。
 
-## 回望全书：20 章积木如何拼成一座服务
+```sh
+curl -sS http://127.0.0.1:18768/books
+curl -i http://127.0.0.1:18768/orders \
+  -H 'Content-Type: application/json' -d '{"book_id":1,"buyer":"Alice"}'
+curl -i http://127.0.0.1:18768/orders \
+  -H 'Content-Type: application/json' -d '{"book_id":1,"buyer":"Bob"}'
+```
 
-| 你在本章写下的代码 | 对应的前置章节 |
-|---|---|
-| `models.blood` 的 `@derive(std.Json)` 与中文 `catalog.json` | [第 03 章](../03-config/) · [第 04 章](../04-todo/) |
-| `store.blood` 的参数绑定（升级为底层 `bsqlite` + `db.transaction` 回滚） | [第 07 章](../07-sqlite/) |
-| `shipping.blood` 的 `shareable service`、`layer` 与 `provide` 切换 | [第 09 章](../09-injection/) |
-| `StoreError` 枚举、`try` / `catch` 与 `impl http.Status` | [第 10 章](../10-option-result/) |
-| `service.blood` 的 `@derive(http.Api)` 与 `http.Call.Loopback` | [第 06 章](../06-api/) |
-| `Shared<Mutex<Database>>`、`release_mutex_with` 与锁外通知 | [第 11 章](../11-ownership/) · [第 18 章](../18-mutex/) |
-| `scope` / `fork` 并发抢购与 `with_timeout` 下游取消 | [第 15 章](../15-pool/) · [第 19 章](../19-timeout/) |
+第一笔应返回 201 和章首的回执，第二笔应返回 409。停止服务，在同一个终端里只重跑 `serve` 那一行，再查 `/books/1`，库存仍应为 0。重新执行 `import` 会把目录里的初始库存写回去。
 
----
+### 两个后续改动
 
-## 课后挑战
+给 `BookstoreApi` 增加 `GET /orders`，按订单号排序返回结果。用回环测试检查两个人先后购买最后一本书后，列表里恰好只有一笔订单。列表很长时，怎样算出最后一页的页码？这正是[下一章](../21-verify/)要检验的函数。
 
-恭喜通关前 20 章！接下来可以先进入[第 21 章 · 属性测试与模型检查](../21-verify/)，补齐 Blood 最具特色的 `std.Tape` 随机属性测试与 `pkg/verify` 有限状态证明；如果想继续把这座图书订购服务打磨得更像真实线上系统，也可以试试下面三个延伸改造：
+若还想解决提交后进程退出导致的通知遗漏，可以把待发通知和订单写入同一事务。后台任务读取待发记录，发送成功后再标记完成。考虑另一种中断，通知已经发出，标记却还没写入。如何让接收方用订单号识别重复通知？
 
-1. **增加 `GET /orders` 订单列表接口**：在 `store.blood` 增加 `list_orders`，在 `BookstoreApi` 挂上 `@http.get(path: "/orders")`，再补一条 `http.Call.Loopback` 测试，确认下单后的记录能按创建时间顺序查出来。
-2. **用 `Channel` 做一个异步通知重试队列**：结合[第 17 章](../17-channel/)，当 `notify_with_timeout` 超时返回 `false` 时，把 `(order_id, buyer)` 放进一条有界通道，由后台通知工人异步重试，避免丢通知也不撑爆内存。
-3. **支持命令行切换免邮活动**：给 `blood run -- serve` 增加一个 `--free-shipping` 开关，启动时按参数在 `provide { StandardShipping, ... }` 与 `provide { FreeShipping, ... }` 之间切换，亲自用 `curl` 对比同一本 68 元的书总价从 `7800` 变成 `6800`！
-
-接下来还可以去 [进阶加练](../ROADMAP.md) 挑一道跨章综合题继续打磨，或者运行 `blood guide ui`、`blood guide ffi`、`blood guide perf` 探索 Blood 的原生界面、C 互操作与性能剖析世界。
+[上一章 · 超时、取消与竞争](../19-timeout/) · [目录](../README.md#章节目录) · [下一章 · 属性测试与模型检查](../21-verify/)
