@@ -84,7 +84,9 @@ blood --version
 (cd 01-guess/solution && blood run)
 ```
 
-要自己写一遍，进入练习包。以猜数字为例，起点能通过静态检查，包含 4 条测试。第一组的 2 条测试都会失败，因为判断大小的函数还只返回空字符串。
+想从零开始写，可以在每章的 `scratch/` 里自己创建 `package.blood` 和 `main.blood`，写完再对照 `solution/`。Git 只跟踪 `scratch/` 里的占位文件 `.gitkeep`，个人练习留在本机，需要另行备份。
+
+想用现成的测试逐步补全代码，就进入 `starter/`。以猜数字为例，起点能通过静态检查，包含 4 条测试。第一组的 2 条测试都会失败，因为判断大小的函数还只返回空字符串。
 
 ```sh
 cd 01-guess/starter
