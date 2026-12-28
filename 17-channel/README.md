@@ -237,7 +237,7 @@ probe accepted=2 overflow=3
 written=12 cap=2 max_in_flight=5 bounded=true
 ```
 
-`backpressure` 把写入延迟改为 15 毫秒。这次在 Blood 0.0.25 上，容量为 2 和 12 时分别观察到 5 和 12 页。把下载任务数改为 4，容量改为 1，再写一条测试验证上限为 6。
+`backpressure` 把写入延迟改为 15 毫秒。这次运行时，容量为 2 和 12 的通道对应的在途页数峰值分别为 5 和 12。把下载任务数改为 4，容量改为 1，再写一条测试验证上限为 6。
 
 ```sh
 blood test

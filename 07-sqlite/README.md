@@ -84,7 +84,7 @@ pub fn main() needs { std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
 
 ## 动手练习
 
-用 [Blood 0.0.25](../README.md#快速上手)，从仓库根目录进入[练习包](starter/)。首次运行需要下载 `sql` 和 `sql.sqlite` 等依赖，已缓存时可按 [package.lock](starter/package.lock) 离线复用。只修改 [starter/main.blood](starter/main.blood)。
+从仓库根目录进入[练习包](starter/)。首次运行需要下载 `sql` 和 `sql.sqlite` 等依赖，已缓存时可按 [package.lock](starter/package.lock) 离线复用。只修改 [starter/main.blood](starter/main.blood)。
 
 ```sh
 cd 07-sqlite/starter

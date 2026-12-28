@@ -75,7 +75,7 @@
 
 可以直接从[第 01 章](01-guess/README.md)开始阅读。每章的「动手练习」集中说明要修改的函数、测试标签和预期结果。各章的 `starter/` 和 `solution/` 是独立的包，跳读时无须先完成前面的练习。
 
-运行示例需要 [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) 和 Clang 16 或更新版本。第 05 至 08、16、20、21 章使用外部包，首次运行时若本机没有相应缓存，需要联网获取 `package.lock` 锁定的依赖。
+全书示例和性能数据均用 [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) 验证。运行示例还需要 Clang 16 或更新版本。第 05 至 08、16、20、21 章使用外部包，首次运行时若本机没有相应缓存，需要联网获取 `package.lock` 锁定的依赖。
 
 ```sh
 git clone https://github.com/uniquejava/learn-blood.git

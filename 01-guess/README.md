@@ -170,7 +170,7 @@ test "blank line and final guess" {
 
 ## 动手练习
 
-使用 [Blood 0.0.25](../README.md#快速上手)。从 `learn-blood` 根目录进入[练习包](starter/)，只修改 [starter/main.blood](starter/main.blood)。
+首次运行示例前，先按[快速上手](../README.md#快速上手)检查环境。从 `learn-blood` 根目录进入[练习包](starter/)，只修改 [starter/main.blood](starter/main.blood)。
 
 ```sh
 cd 01-guess/starter

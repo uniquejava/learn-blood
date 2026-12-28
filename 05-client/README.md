@@ -85,7 +85,7 @@ pub fn main() fails { http.ClientError, std.sys.IoError } {
 
 ## 动手练习
 
-用 Blood 0.0.25，从仓库根目录进入 [05-client/starter](starter/)。本章首次引入外部包。[package.blood](starter/package.blood) 用 `source: .Blood` 指明 `http` 来自 Blood 发布的源码，`caps` 和 `grants` 分别授权直接依赖和间接依赖使用所需的宿主能力。[package.lock](starter/package.lock) 锁定了依赖内容。本机尚无缓存时需要联网获取依赖。缓存齐全后可以离线运行默认的桩模式和测试。
+从仓库根目录进入 [05-client/starter](starter/)。本章首次引入外部包。[package.blood](starter/package.blood) 用 `source: .Blood` 指明 `http` 来自 Blood 发布的源码，`caps` 和 `grants` 分别授权直接依赖和间接依赖使用所需的宿主能力。[package.lock](starter/package.lock) 锁定了依赖内容。本机尚无缓存时需要联网获取依赖。缓存齐全后可以离线运行默认的桩模式和测试。
 
 ```sh
 cd 05-client/starter

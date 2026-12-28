@@ -114,7 +114,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 
 ## 动手练习
 
-用 [Blood 0.0.25](../README.md#快速上手)，从仓库根目录进入[练习包](starter/)。三个待完成的函数和四条测试都在 [starter/main.blood](starter/main.blood)。
+从仓库根目录进入[练习包](starter/)。三个待完成的函数和四条测试都在 [starter/main.blood](starter/main.blood)。
 
 ```sh
 cd 02-grades/starter

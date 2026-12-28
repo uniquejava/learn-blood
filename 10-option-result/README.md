@@ -120,7 +120,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError
 
 ## 动手练习
 
-用 Blood 0.0.25，从仓库根目录进入练习包。在 [starter/main.blood](starter/main.blood) 完成四步，[port_tests.blood](starter/port_tests.blood) 已准备好分步测试。
+从仓库根目录进入练习包。在 [starter/main.blood](starter/main.blood) 完成四步，[port_tests.blood](starter/port_tests.blood) 已准备好分步测试。
 
 ```sh
 cd 10-option-result/starter

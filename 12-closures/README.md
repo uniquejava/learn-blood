@@ -116,7 +116,7 @@ M55 M60 M85 M90 M100 | A55 A60 => true
 
 ## 动手练习
 
-用 Blood 0.0.25，从仓库根目录进入 [12-closures/starter](starter/)。
+从仓库根目录进入 [12-closures/starter](starter/)。
 
 ```sh
 cd 12-closures/starter

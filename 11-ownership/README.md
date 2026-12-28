@@ -99,7 +99,7 @@ std.sys.Stdio.write_out("新索引：小林 ${after.points}\n")?
 
 ## 动手练习
 
-用 Blood 0.0.25，从仓库根目录进入[练习包](starter/)。只需修改 [main.blood](starter/main.blood)，测试放在 [ownership_tests.blood](starter/ownership_tests.blood)。
+从仓库根目录进入[练习包](starter/)。只需修改 [main.blood](starter/main.blood)，测试放在 [ownership_tests.blood](starter/ownership_tests.blood)。
 
 ```sh
 cd 11-ownership/starter

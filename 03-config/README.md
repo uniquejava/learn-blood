@@ -105,7 +105,7 @@ test "wrong field type is rejected" {
 
 ## 动手练习
 
-用 Blood 0.0.25，从仓库根目录进入练习包。两个待完成的函数和分步测试都在 [starter/main.blood](starter/main.blood) 中。
+从仓库根目录进入练习包。两个待完成的函数和分步测试都在 [starter/main.blood](starter/main.blood) 中。
 
 ```sh
 cd 03-config/starter

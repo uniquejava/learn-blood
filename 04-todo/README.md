@@ -233,7 +233,7 @@ work=$(mktemp -d)
 
 ### 同一个命名空间里的可见性
 
-把 `complete` 的声明从 `pub fn` 临时改为 `priv fn`，运行 `blood check`。在 Blood 0.0.25 里，同一个包、同一个命名空间的其他文件仍能直接使用这个普通函数的名字。再把入口里的调用写成 `lesson04.complete(mut tasks, number)`，检查会报 `unbound_name`，因为此时使用了带命名空间的限定名。恢复原来的声明和调用，再继续练习。
+把 `complete` 的声明从 `pub fn` 临时改为 `priv fn`，运行 `blood check`。同一个包、同一个命名空间的其他文件仍能直接使用这个普通函数的名字。再把入口里的调用写成 `lesson04.complete(mut tasks, number)`，检查会报 `unbound_name`，因为此时使用了带命名空间的限定名。恢复原来的声明和调用，再继续练习。
 
 ### 只显示未完成的任务
 

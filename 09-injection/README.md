@@ -337,7 +337,7 @@ provide { Store, Shipping.Express } {
 
 ## 动手练习
 
-用 Blood 0.0.25 完成开头的收银程序。从 `learn-blood` 仓库根目录进入练习包，接下来的命令都在这个目录里运行。
+这次要完成开头的收银程序。从 `learn-blood` 仓库根目录进入练习包，接下来的命令都在这个目录里运行。
 
 ```sh
 cd 09-injection/starter
