@@ -4,15 +4,15 @@ cd "$(dirname "$0")"
 export PATH="$HOME/.blood/bin:$HOME/.local/blood:$PATH"
 blood --version
 
+printf '\n== 参考实现 ==\n'
+blood test
+blood check
+blood lint
+
 for lesson in [0-9][0-9]-*; do
     printf '\n== %s/solution ==\n' "$lesson"
     (
         cd "$lesson/solution"
-        blood test
-        blood check
-        for file in *.blood; do
-            if [ "$file" != package.blood ]; then blood lint "$file"; fi
-        done
         blood build
         rm -f lesson[0-9][0-9]
     )

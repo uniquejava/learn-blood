@@ -9,7 +9,7 @@ trap 'exit 1' HUP INT TERM
 check_pair() {
     printf '\n== %s · expected %s ==\n' "$1" "$2"
     mkdir "$tmp/$1"
-    cp solution/package.blood "$tmp/$1/"
+    cp starter/package.blood "$tmp/$1/"
     cp "labs/$1.bad" "$tmp/$1/main.blood"
     if (cd "$tmp/$1" && blood check --no-color) >"$tmp/log" 2>&1; then
         echo "Bad example unexpectedly passed" >&2

@@ -1,6 +1,6 @@
 # Learn Blood
 
-这本书面向熟悉 Java、初次接触 Blood 的程序员。全书共 21 章，每章围绕一个程序展开。各章的程序可以独立编译和测试，也可以配合使用。例如，第 05 章的客户端能直接访问第 06 章的图书服务。
+这本书面向熟悉 Java、初次接触 Blood 的程序员。全书共 21 章，每章围绕一个程序展开。各章的程序可以单独运行，也可以配合使用。例如，第 05 章的客户端能直接访问第 06 章的图书服务。
 
 按顺序阅读，可以从[猜数字](01-guess/)开始。如果想先看看用 Blood 写程序和用 Java 有哪些不同，建议先读[依赖注入](09-injection/)、[错误处理](10-option-result/)和[所有权](11-ownership/)这三章。
 
@@ -73,9 +73,11 @@
 
 ## 快速上手
 
-可以直接从[第 01 章](01-guess/README.md)开始阅读。每章的「动手练习」集中说明要修改的函数、测试标签和预期结果。各章的 `starter/` 和 `solution/` 是独立的包，跳读时无须先完成前面的练习。
+可以直接从[第 01 章](01-guess/README.md)开始阅读。每章的「动手练习」集中说明要修改的函数、测试标签和预期结果。各章的 `starter/` 都是独立的练习包，各自指定 Blood 版本和依赖。跳读时无须先完成前面的练习。
 
-全书示例和性能数据均用 [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) 验证。运行示例还需要 Clang 16 或更新版本。第 05 至 08、16、20、21 章使用外部包，首次运行时若本机没有相应缓存，需要联网获取 `package.lock` 锁定的依赖。
+全书示例和性能数据均用 [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) 验证。运行示例还需要 Clang 16 或更新版本。第 05 至 08、16、20、21 章使用外部包。
+
+全书的 `solution/` 组成一个工作区，由根目录的 [workspace.blood](workspace.blood) 统一指定 Blood 版本和依赖授权，共用一份 [package.lock](package.lock)。首次运行参考实现时，即使只跑第 01 章，也可能需要联网下载其他章节的依赖。
 
 ```sh
 git clone https://github.com/uniquejava/learn-blood.git
@@ -128,7 +130,10 @@ saved 2/2
 | 执行位置 | 命令 | 用途 |
 |---|---|---|
 | 练习包 | `blood test --list`、`blood test --tag step1` | 列出测试或只运行一组。具体标签见各章练习 |
-| 练习包或参考包 | `blood test && blood check && blood build` | 运行测试、检查整个包并构建入口 |
+| 练习包 | `blood test && blood check && blood build` | 运行本章练习测试、检查并构建练习包 |
+| 仓库根目录或参考包 | `blood test` | 运行全书参考实现的测试，不包含练习 |
+| 仓库根目录或参考包 | `blood test lesson01` | 只测试第 01 章参考实现，其他章替换两位章号 |
+| 参考包 | `blood run`、`blood build` | 运行或构建当前章的参考实现 |
 | 练习包或参考包 | `blood lint main.blood` | 检查指定源文件。多文件包按需替换文件名 |
 | 练习包或参考包 | `blood map --sig 'std.json.*'`、`blood show --docs std.json.decode` | 查看标准库签名和文档 |
 | 第 11、14、15、17、18 章目录 | `./lab.sh` | 对照编译器拒绝的写法和修正后的版本 |

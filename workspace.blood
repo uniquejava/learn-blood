@@ -1,0 +1,31 @@
+Workspace {
+    members: [
+        "01-guess/solution"
+        "02-grades/solution"
+        "03-config/solution"
+        "04-todo/solution"
+        "05-client/solution"
+        "06-api/solution"
+        "07-sqlite/solution"
+        "08-download/solution"
+        "09-injection/solution"
+        "10-option-result/solution"
+        "11-ownership/solution"
+        "12-closures/solution"
+        "13-lazy/solution"
+        "14-threads/solution"
+        "15-pool/solution"
+        "16-io-concurrency/solution"
+        "17-channel/solution"
+        "18-mutex/solution"
+        "19-timeout/solution"
+        "20-bookstore/solution"
+        "21-verify/solution"
+    ]
+    toolchain: "0.0.26"
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

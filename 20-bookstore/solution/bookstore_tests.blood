@@ -1,9 +1,16 @@
 namespace lesson20
 
 priv fn seed(mut db: bsqlite.Database) -> u64 needs { std.sys.Fs }
-    fails { bsqlite.Error, std.sys.IoError, std.Malformed, StoreError } {
+    fails { bsqlite.Error, StoreError } {
     init_schema(mut db)?
-    import_catalog(mut db, std.sys.Fs.read_text("catalog.json")?)?
+    let catalog = """
+    [
+      { "id": 1, "title": "深入浅出 Blood", "price_cents": 6800, "stock": 1 },
+      { "id": 2, "title": "并发编程实战", "price_cents": 8900, "stock": 5 },
+      { "id": 3, "title": "SQLite 权威指南", "price_cents": 5900, "stock": 2 }
+    ]
+    """
+    import_catalog(mut db, catalog)?
 }
 
 @tag("step1")
@@ -85,7 +92,7 @@ test "a fast notifier completes and a slow one cancels promptly" {
 }
 
 priv fn seeded_database() -> std.sync.Shared<std.sync.Mutex<bsqlite.Database>> needs { std.sys.Fs }
-    fails { bsqlite.Error, std.sys.IoError, std.Malformed, StoreError } {
+    fails { bsqlite.Error, StoreError } {
     let conn = bsqlite.Database.open_memory_rw()?
     errdefer bsqlite.Database.close(move conn)
     let _ = seed(mut conn)?
