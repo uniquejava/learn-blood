@@ -126,10 +126,10 @@ std.tasks.sleep(std.time.millis(delay_ms)) catch {
 
 | 查询方式 | 任务池宽度 12 | 任务池宽度 2 |
 |---|---:|---:|
-| 串行 | 665 ms | 670 ms |
-| 批量，最多 4 个请求 | 167 ms | 167 ms |
+| 串行 | 685 ms | 662 ms |
+| 批量，最多 4 个请求 | 167 ms | 165 ms |
 | 批量，最多 16 个请求 | 42 ms | 42 ms |
-| 每个任务查一本，最多 16 个任务 | 44 ms | 42 ms |
+| 每个任务查一本，最多 16 个任务 | 43 ms | 42 ms |
 
 先看表的第二行。16 个请求，每次至多发 4 个，分四轮，服务端等待约 160 毫秒。把请求上限放宽到 16，耗时就接近一轮。这里真正限制等待能重叠多少的是在途请求数。
 
@@ -141,7 +141,7 @@ std.tasks.sleep(std.time.millis(delay_ms)) catch {
 
 ## 动手练习
 
-从仓库根目录进入[练习包](starter/)。本章使用锁定的 [http 包](starter/package.lock)，回环测试会自行启动本地服务，无须另开第 06 章的服务。
+从仓库根目录进入[练习包](starter/)。回环测试会自行启动本地服务，无须另开第 06 章的服务。[程序入口](starter/main.blood)和[回环测试](starter/io_tests.blood)都只访问本机的明文 HTTP 地址，因此都用 `tls.Disabled` 满足 `http.Client.Reactor` 对 `tls.Tls` 的要求。[依赖锁文件](starter/package.lock)固定了 `http` 和 `tls` 的源码版本。
 
 ```sh
 cd 16-io-concurrency/starter

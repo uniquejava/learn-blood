@@ -71,7 +71,7 @@ priv fn check_loopback(base: str) -> bool needs { http.Client, std.tasks.Tasks }
 test "reactor and tasks fetch eight books over loopback" {
     provide { std.sys.Host, LocalBooks } {
         let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
-        provide { http.Client.Reactor(config) } {
+        provide { tls.Disabled, http.Client.Reactor(config) } {
             assert with_server<bool>(5, { base => try check_loopback(base) })?
         }
     }
@@ -81,7 +81,7 @@ test "reactor and tasks fetch eight books over loopback" {
 test "tasks propagate a real 404 and release the server" {
     provide { std.sys.Host, LocalBooks } {
         let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
-        provide { http.Client.Reactor(config) } {
+        provide { tls.Disabled, http.Client.Reactor(config) } {
             let missing = with_server<bool>(5, { base =>
                 .Ok((try fetch_tasks("$base/missing", [1, 2], 2)) is .Err(.BadStatus(404)))
             })?

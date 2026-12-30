@@ -14,7 +14,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.WorkerLimitExceeded, http.Rout
     provide { std.sys.Host, LocalBooks } {
         let mode = std.sys.Env.arg(0) ?? "demo"
         let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
-        provide { http.Client.Reactor(config) } {
+        provide { tls.Disabled, http.Client.Reactor(config) } {
             let output = match mode {
                 "demo" => with_server<str>(40, { base => try demo(base) })?,
                 "compare" => with_server<str>(25, { base => try compare(base) })?,

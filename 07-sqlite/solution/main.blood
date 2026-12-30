@@ -19,7 +19,7 @@ priv fn demo(title: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
 }
 
 pub fn main() needs { std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let states = demo("Blood")?
         std.sys.Stdio.write_out("${std.text.join(states, " -> ")}\n")?
     }
@@ -27,7 +27,7 @@ pub fn main() needs { std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
 
 @tag("step1")
 test "read_title returns empty placeholder or stored text" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         sql.exec_script("CREATE TABLE books(id INTEGER PRIMARY KEY, title TEXT NOT NULL)")?
         let _ = sql.exec("INSERT INTO books(id, title) VALUES (?, ?)", [sql.int(2), sql.text("Other")])?
         assert read_title()? == "(empty)"
@@ -38,7 +38,7 @@ test "read_title returns empty placeholder or stored text" {
 
 @tag("step2")
 test "bound text and three states" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let states = demo("O'Reilly")?
         assert states == ["O'Reilly", "Blood 2", "(empty)"]
     }

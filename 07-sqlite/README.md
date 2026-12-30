@@ -69,7 +69,7 @@ priv fn demo(title: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
 
 ```rust
 pub fn main() needs { std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let states = demo("Blood")?
         std.sys.Stdio.write_out("${std.text.join(states, " -> ")}\n")?
     }
@@ -78,7 +78,7 @@ pub fn main() needs { std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
 
 进入 `provide` 时，`sql.sqlite.Memory` 打开一个全新的内存库，库在离开这个块时关闭。三次查询共享这一次打开的库。再次进入一个这样的块，就会得到另一个空库。它适合在测试里为每个用例准备独立的数据，类似 JDBC 里每条测试各自打开并关闭一个 `jdbc:sqlite::memory:` 连接。
 
-书目里没有日期，为什么还要提供 `std.sys.Clock.Live`？`sql.sqlite.Memory` 在执行查询前会用当前时间更新连接上的时钟。这个依赖来自数据库实现，所以由选用它的 `main` 提供，`read_title` 仍然只依赖 `sql.Db`。
+按编号查书名，为什么还要提供时钟和随机数？`sql.sqlite.Memory` 打开连接时，会用 `std.sys.Random` 为 SQL 函数 `random()` 和 `randomblob()` 设置随机种子。执行查询前，它还会用 `std.sys.Clock` 更新连接上的时钟。即使这条 SQL 只用到了书号，这两步也会执行。选用内存库的 `main` 提供了这两项服务，`read_title` 仍然只依赖 `sql.Db`。
 
 `provide` 决定的是数据库连接的生存期。它不会把刚才的写入自动合成一次事务。如果要求几次写入要么全部成功、要么全部撤销，还需要显式的事务。[第 20 章](../20-bookstore/)会直接用 `bsqlite` 管理连接和事务。本章的程序打印完三次查询的结果就关闭内存库，磁盘上不会留下数据库文件。
 
@@ -99,7 +99,7 @@ blood test --tag step1
 |---|---|---|
 | `TODO(Step 1)` · `read_title` | 用现成的 `Book` 查询 1 号书。库里只有 2 号书时应返回 `"(empty)"`，插入 1 号书后能读到 `"Blood"` | `blood test --tag step1`，1 条通过 |
 | `TODO(Step 2)` · `demo` | 每次写操作后都调用 `read_title`。测试传入带单引号的 `"O'Reilly"`，期望得到 `["O'Reilly", "Blood 2", "(empty)"]` | `blood test --tag step2`，1 条通过 |
-| `TODO(Step 3)` · `main` | 提供时钟和内存数据库，调用 `demo("Blood")`，用 `" -> "` 连接三项后输出 | `blood run`，显示开头那一行 |
+| `TODO(Step 3)` · `main` | 提供时钟、随机数服务和内存数据库，调用 `demo("Blood")`，用 `" -> "` 连接三项后输出 | `blood run`，显示开头那一行 |
 
 检查整个练习包。应有两条测试通过，其余命令也应成功。
 

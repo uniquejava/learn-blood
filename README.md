@@ -75,7 +75,7 @@
 
 可以直接从[第 01 章](01-guess/README.md)开始阅读。每章的「动手练习」集中说明要修改的函数、测试标签和预期结果。各章的 `starter/` 都是独立的练习包，各自指定 Blood 版本和依赖。跳读时无须先完成前面的练习。
 
-全书示例和性能数据均用 [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) 验证。运行示例还需要 Clang 16 或更新版本。第 05 至 08、16、20、21 章使用外部包。
+全书示例和性能数据均用 [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) 验证。运行示例还需要 Clang 16 或更新版本。第 05 至 08、16、20、21 章使用外部包。
 
 全书的 `solution/` 组成一个工作区，由根目录的 [workspace.blood](workspace.blood) 统一指定 Blood 版本和依赖授权，共用一份 [package.lock](package.lock)。首次运行参考实现时，即使只跑第 01 章，也可能需要联网下载其他章节的依赖。
 

@@ -112,7 +112,7 @@ test "one failed request does not discard the other" {
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
         let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
-        provide { http.Client.Reactor(config) } {
+        provide { tls.Disabled, http.Client.Reactor(config) } {
             let saved = download()?
             std.sys.Stdio.write_out("saved $saved/2\n")?
             if saved == 2 { 0 } else { 1 }
@@ -123,7 +123,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 
 和第 05 章相比，外层的 `provide` 里多了 `std.tasks.PoolTasks`。`Reactor` 依赖任务调度服务，`PoolTasks` 让这些任务共用一组工作线程。请求数上限仍由 `execute_all` 的第二个参数决定，设成 2 并不要求另开两个线程。
 
-`Host` 和 `DnsLookup` 仍然负责系统服务和域名查询。这里允许明文 HTTP 和本地地址，是因为我们要访问 `http://127.0.0.1:18766`。
+`Host` 和 `DnsLookup` 仍然负责系统服务和域名查询。地址是 `http://127.0.0.1:18766`，所以配置里允许明文 HTTP 和本地地址。`Reactor` 还要求提供 `tls.Tls`。这里用 `tls.Disabled`，如果请求需要建立 TLS 连接，它就会报错。
 
 `download` 只声明需要 `http.Client` 和文件系统，所以换用真实客户端时，给文件命名和检查状态的代码都可以原样保留。第 09 章将用自己的接口来实现这种替换。
 
@@ -131,7 +131,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 
 ## 动手练习
 
-从仓库根目录进入[练习包](starter/)，只改 [main.blood](starter/main.blood)。首次运行需要有 [http 依赖](starter/package.lock)的缓存或能联网获取它。
+从仓库根目录进入[练习包](starter/)，只改 [main.blood](starter/main.blood)。首次运行需要有 [`http`、`tls` 等依赖](starter/package.lock)的缓存或能联网获取它们。
 
 ```sh
 cd 08-download/starter

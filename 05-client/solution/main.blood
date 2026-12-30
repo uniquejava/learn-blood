@@ -13,7 +13,7 @@ pub fn main() fails { http.ClientError, std.sys.IoError } {
     provide { std.sys.Host } {
         let book = if std.sys.Env.arg(0) == .Some("live") {
             let config = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
-            provide { http.DnsLookup, http.ClientFetch(config) } { fetch(1)? }
+            provide { http.DnsLookup, tls.Disabled, http.ClientFetch(config) } { fetch(1)? }
         } else {
             provide { http.Client.Stub(.empty()) } {
                 http.ClientStubCtrl.on_get("/books/1", 200, r#"{"id":1,"title":"Blood"}"#)

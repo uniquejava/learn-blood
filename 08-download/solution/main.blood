@@ -26,7 +26,7 @@ priv fn download() -> u64 needs { http.Client, std.sys.Fs } fails { std.sys.IoEr
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
         let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
-        provide { http.Client.Reactor(config) } {
+        provide { tls.Disabled, http.Client.Reactor(config) } {
             let saved = download()?
             std.sys.Stdio.write_out("saved $saved/2\n")?
             if saved == 2 { 0 } else { 1 }

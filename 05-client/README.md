@@ -65,7 +65,7 @@ pub fn main() fails { http.ClientError, std.sys.IoError } {
     provide { std.sys.Host } {
         let book = if std.sys.Env.arg(0) == .Some("live") {
             let config = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
-            provide { http.DnsLookup, http.ClientFetch(config) } { fetch(1)? }
+            provide { http.DnsLookup, tls.Disabled, http.ClientFetch(config) } { fetch(1)? }
         } else {
             provide { http.Client.Stub(.empty()) } {
                 http.ClientStubCtrl.on_get("/books/1", 200, r#"{"id":1,"title":"Blood"}"#)
@@ -77,7 +77,9 @@ pub fn main() fails { http.ClientError, std.sys.IoError } {
 }
 ```
 
-`Env.arg(0)` 取得程序的第一个参数。只有值为 `.Some("live")` 时，`main` 才提供真实客户端 `http.ClientFetch(config)` 和它依赖的域名解析实现 `http.DnsLookup`。这里直接用 IP 地址访问，仍然要提供 `DnsLookup`，因为 `ClientFetch` 声明了这项依赖。
+`Env.arg(0)` 取得程序的第一个参数。只有值为 `.Some("live")` 时，`main` 才提供真实客户端 `http.ClientFetch(config)`。这里用 IP 地址访问本机的明文 HTTP 服务，为什么还要提供域名解析和 TLS？
+
+`ClientFetch` 能请求不同的网址，它在 `needs` 里声明了域名解析和 TLS 两项服务。即使这次请求用不到，组装客户端时也要给出实现。`http.DnsLookup` 负责解析域名。`tls.Disabled` 会拒绝建立 TLS 连接，所以把网址改成 `https://` 会得到错误。测试桩只查表，不需要这两项服务。
 
 前几章的 `main` 都用 `needs` 向调用环境索取服务。这次 `main` 自己在最外层用 `provide { std.sys.Host }` 接入操作系统，由它提供读参数、写终端和建立连接所需的服务，所以签名里只剩下 `fails`。
 
@@ -85,7 +87,9 @@ pub fn main() fails { http.ClientError, std.sys.IoError } {
 
 ## 动手练习
 
-从仓库根目录进入 [05-client/starter](starter/)。本章首次引入外部包。[package.blood](starter/package.blood) 用 `source: .Blood` 指明 `http` 来自 Blood 发布的源码，`caps` 和 `grants` 分别授权直接依赖和间接依赖使用所需的宿主能力。[package.lock](starter/package.lock) 锁定了依赖内容。本机尚无缓存时需要联网获取依赖。缓存齐全后可以离线运行默认的桩模式和测试。
+从仓库根目录进入 [05-client/starter](starter/)。本章首次引入外部包。[package.blood](starter/package.blood) 用 `source: .Blood` 指明依赖来自 Blood 发布的源码。代码直接用到了 `http` 和 `tls`，所以两者都列在 `deps` 里，各自的 `caps` 写明允许使用的宿主能力。像 `http` 间接引入的 `schedule`，则由 `grants` 中的 `Grant` 指明来源、依赖路径和授权范围。
+
+[package.lock](starter/package.lock) 锁定了依赖内容。本机尚无缓存时需要联网获取依赖。缓存齐全后可以离线运行默认的桩模式和测试。
 
 ```sh
 cd 05-client/starter

@@ -38,16 +38,16 @@ test "all rows fit on the pages" (seed: u64, mut random: std.Tape) {
 
 以 535 行为例。21 页只能放 525 行，第一条断言就会失败。多分一点，给 23 页呢？拿掉最后一页，剩下的 22 页还能放 550 行，最后一条断言又会失败。只有 22 页同时满足这两个条件。零行单独处理，因为这时根本没有最后一页可减。
 
-用种子 0 测试 `rows / 25`，这次测试运行器恰好选中了 535 行。它还会尝试简化导致失败的输入。经过 14 次探测，失败依旧，行数从 535 缩到了 1。
+用种子 0 测试 `rows / 25`，运行器选中了 535 行。发现 21 页放不下这些订单后，它又做了 14 次探测，把能触发同一错误的输入缩小到 1 行。报告第一行的 `0 < 1` 对应这个最小例子。程序只分配了 0 页，连一笔订单也放不下。
 
 ```text
-fail cases=1 seed=0: assertion_failed: 525 < 535
+fail cases=1 seed=0: assertion_failed: 0 < 1
 original: bt1_34_lesson21.all rows fit on the pages_0_535
 shrink: 14/192 probes
 reduced: bt1_34_lesson21.all rows fit on the pages_0_1
 ```
 
-这个过程称为收缩。`original` 和 `reduced` 后面的两串文字分别记录原始输入和缩小后的输入，测试运行器可以用它们重放失败。最后只剩一笔订单，程序却连一页也没分到。
+这个过程称为收缩。`original` 和 `reduced` 后面的两串文字分别记录原始输入和缩小后的输入。把其中一串传给 `blood test --replay` 就能重放相应的失败。
 
 ## 测试里的乘法也可能溢出
 
@@ -172,7 +172,7 @@ blood test --list
 blood test --seed 0 -k 'all rows fit on the pages'
 ```
 
-保留原来的整数除法，先观察 535 行的失败。`-k` 按名称筛选测试，`--seed` 指定生成输入所用的种子。执行报告中给出的重放命令，确认收缩后的例子报出 `0 < 1`。
+先保留整数除法。`-k` 按名称筛选测试，`--seed` 指定生成输入所用的种子。检查报告中 `original` 的末尾是 `535`，`reduced` 的末尾是 `1`。执行报告给出的重放命令，确认这 1 行仍会触发 `0 < 1`。
 
 ```sh
 blood test --replay 'bt1_34_lesson21.all rows fit on the pages_0_1' --engine vm
