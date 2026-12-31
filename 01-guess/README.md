@@ -106,6 +106,8 @@ priv fn read_guess() -> Option<u64> needs { std.sys.Stdio } fails { std.sys.IoEr
 
 同一个判断也处理了空行。只含换行符的缓冲区长度仍是 1，等 `trim()` 把它变成空字符串时，我们已经知道这次确实读到了一行。
 
+> 精读：[逐行读懂 `read_guess`](../notes/01-read-guess.md) 把这个函数的签名和每一行拆开讲，并列出各种输入的返回值。[`Bytes` 笔记](../notes/bytes.md) 整理了字节缓冲区的常用 API，解释 `to_str()` 为什么叫「借用 + 复制」，以及什么时候改用 `into_str()` 或视图。
+
 ## 把游戏跑起来
 
 先沿用开头那局的答案 7。程序从公开的 `main` 函数开始执行。它要向终端写提示，也要调用 `read_guess`，这两件事需要同一个 `Stdio` 服务，都可能产生 `IoError`。
