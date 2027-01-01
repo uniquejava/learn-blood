@@ -29,6 +29,9 @@ for lesson in [0-9][0-9]-*; do
         blood test --list
     )
 
+    if [ "$lesson" = 22-ffi ]; then
+        "$lesson/run.sh" solution
+    fi
     if [ -f "$lesson/lab.sh" ]; then
         "$lesson/lab.sh"
     fi

@@ -32,9 +32,9 @@ check_pair() (
 )
 
 case "${1:-all}" in
-    all) topics="1 2 3 4 5 6" ;;
-    [1-6]) topics=$1 ;;
-    *) echo "用法：./lab.sh [1-6|all]" >&2; exit 2 ;;
+    all) topics="1 2 3 4 5 6 7" ;;
+    [1-7]) topics=$1 ;;
+    *) echo "用法：./lab.sh [1-7|all]" >&2; exit 2 ;;
 esac
 for n in $topics; do
     case "$n" in
@@ -44,5 +44,6 @@ for n in $topics; do
         4) check_pair 04-view live_view ;;
         5) check_pair 05-escape view_escapes ;;
         6) check_pair 06-copy invalid_copy ;;
+        7) check_pair 07-rebind live_view ;;
     esac
 done

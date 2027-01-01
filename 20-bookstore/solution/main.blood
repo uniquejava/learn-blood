@@ -84,7 +84,7 @@ priv fn cmd_serve(db_path: str)
             let _ = load_catalog(mut conn, "catalog.json")?
         }
     }
-    provide { StandardShipping, FastNotifier, LiveBookstore(db, 100), BookstoreApi.Http.App } {
+    provide { StandardShipping, FastNotifier, std.Log.Null, LiveBookstore(db, 100), BookstoreApi.Http.App } {
         std.sys.Stdio.eprintln("http://127.0.0.1:18768/books")
         http.serve(18768)?
     }

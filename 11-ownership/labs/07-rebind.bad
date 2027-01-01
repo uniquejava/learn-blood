@@ -1,0 +1,13 @@
+namespace lesson11
+
+priv fn first(names: Vec<str>) -> view str {
+    names[0]
+}
+
+pub fn main() {
+    let names: Vec<str> = ["小夏", "小林"]
+    let saved = first(names)
+    names = ["小赵"]
+    assert saved == "小夏"
+    assert names[0] == "小赵"
+}

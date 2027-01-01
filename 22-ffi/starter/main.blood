@@ -1,0 +1,19 @@
+namespace lesson22
+
+pub extern service Shipping {
+    fn fee(subtotal: u64) -> u64 = "shipping_fee"
+}
+
+// TODO(Step 3): 让收银台能用 checkout_total 调用这个函数。
+pub fn total(subtotal: u64) -> u64 needs { Shipping } {
+    // TODO(Step 2): 空购物车不用发货，其余订单加上承运商的报价。
+    subtotal
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { Shipping } {
+        for amount in [0u64, 99u64, 100u64] {
+            std.sys.Stdio.write_out("书款 $amount 元，实付 ${total(amount)} 元\n")?
+        }
+    }
+}

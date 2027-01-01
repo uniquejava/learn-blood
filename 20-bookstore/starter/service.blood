@@ -28,7 +28,7 @@ pub service BookstoreApi {
 }
 
 pub layer LiveBookstore(db: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>,
-    notify_timeout_ms: i64): BookstoreApi needs { Shipping, Notifier, std.tasks.Tasks, std.sys.Fs } {
+    notify_timeout_ms: i64): BookstoreApi needs { Shipping, Notifier, std.tasks.Tasks, std.sys.Fs, std.Log } {
     fn list() -> Vec<Book> fails { StoreError } {
         // TODO(Step 3)
         []

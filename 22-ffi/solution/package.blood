@@ -1,0 +1,8 @@
+Package {
+    name: "lesson22"
+    entry: "lesson22.main"
+    ffi: Ffi {
+        symbols: ["shipping_fee", "checkout_total"]
+        links: [Link { c_sources: ["shipping.c"] }]
+    }
+}

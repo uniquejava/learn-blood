@@ -357,11 +357,13 @@ pub service BookstoreApi {
 
 `impl http.Status for StoreError` 把业务结果翻译成客户端认识的状态码。不存在的编号返回 404，已售完的书返回 409，数据库和文件错误返回 500。`.BadJson` 映射到 422，这条映射针对业务层返回的错误。请求还没进入业务函数就被框架拒绝时，响应由框架决定。
 
+顾客没收到确认消息，店员要按订单号查这次请求的结果。单写一句「通知失败」容易让人以为下单也失败了。我们让 API 在拿到回执后记录一条 `order_created` 事件，把订单号和通知结果分开放进两个字段。写事件用到 `std.Log`，所以 API 的实现多了一项依赖。
+
 `LiveBookstore` 保存数据库句柄和通知的等待上限。它把两个读取操作交给查询函数，把创建订单交给 `place_order`。来自客户端的真实请求总是关闭模拟故障开关。
 
 ```rust
 pub layer LiveBookstore(db: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>,
-    notify_timeout_ms: i64): BookstoreApi needs { Shipping, Notifier, std.tasks.Tasks, std.sys.Fs } {
+    notify_timeout_ms: i64): BookstoreApi needs { Shipping, Notifier, std.tasks.Tasks, std.sys.Fs, std.Log } {
     fn list() -> Vec<Book> fails { StoreError } {
         std.sync.Shared.with_mutex(db) { mut conn => list_books(mut conn)? }
     }
@@ -371,12 +373,42 @@ pub layer LiveBookstore(db: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>,
     }
 
     fn create_order(req: OrderRequest) -> OrderReceipt fails { StoreError } {
-        place_order(db, req, notify_timeout_ms, false)?
+        let receipt = place_order(db, req, notify_timeout_ms, false)?
+        std.Log.info("order_created", [
+            .Uint("order_id", receipt.order_id),
+            .Bool("notified", receipt.notified),
+        ])
+        receipt
     }
 }
 ```
 
 回到 Alice 的订单。HTTP 入口选用 `StandardShipping` 和 `FastNotifier`，把等待上限设为 100 毫秒。普通配送收 10 元，模拟通知立即完成，所以回执里 `total_cents` 是 7800，`notified` 是 `true`。客户端看到 `201 Created` 就可以显示订单号和应付金额。即使换成慢通知，回执里的 `notified` 变成 `false`，也不该重新提交购买请求。
+
+### 两次购买请求应该留下几条下单记录？
+
+Alice 买走最后一本书后，再提交一次相同的请求。第二次调用 `place_order` 会失败，`?` 使函数在写日志前返回。两次请求只应留下一条 `order_created`。相反，Bob 的通知超时了，`place_order` 仍然交回一张有效回执。日志里也应该找到他的订单，`notified` 为 `false`。
+
+测试时提供 `std.Log.Sim`，它让每个 `provide` 块拥有独立的内存记录。下面这段接在测试建好数据库、提供慢通知服务之后。`BookstoreApi.create_order` 直接调用同一层业务实现，省去了 HTTP 编解码。
+
+```rust
+provide { std.Log.Sim, LiveBookstore(db, 30) } {
+    let receipt = BookstoreApi.create_order(OrderRequest { book_id: 3, buyer: "Bob" })?
+    assert !receipt.notified
+    assert BookstoreApi.get(3)?.stock == 1
+    let events = std.sim.Log.events()
+    assert events.len() == 1
+    assert events[0].msg == "order_created"
+    assert events[0].fields == [
+        std.log.OwnedField.uint("order_id", receipt.order_id),
+        std.log.OwnedField.bool("notified", false),
+    ]
+}
+```
+
+`std.Log.info` 写入事件，`std.sim.Log.events()` 取出快照。测试用回执里的真实订单号来核对第一项字段。只检查日志条数，容易漏掉把另一笔订单号写进来的错误。
+
+示例的 `serve` 入口提供 `std.Log.Null`，会丢弃日志，终端只显示原来的服务地址。部署时应换成实际的日志输出实现。即使把日志写到文件，进程仍可能在订单提交后、写日志前退出。要判断顾客有没有下单，最终还得查订单表。
 
 ## 动手练习
 
@@ -389,7 +421,7 @@ blood test --list
 blood test --tag step1
 ```
 
-起点可以通过静态检查，列出 8 条测试，第一组 3 条都失败。
+起点可以通过静态检查，列出 9 条测试，第一组 3 条都失败。
 
 ### 先让三个部分分别通过测试
 
@@ -397,7 +429,7 @@ blood test --tag step1
 |---|---|---|
 | [store.blood](starter/store.blood) 的 Step 1 | 建表、导入、按编号排序列出图书、查单本书、提交订单。验证导入中途失败和扣减后失败都能回滚 | `blood test --tag step1`，3 条 |
 | [shipping.blood](starter/shipping.blood) 的 Step 2 | 核对 79.99 元和 80 元的运费，保留免邮实现，分别模拟立即完成和超时 | `blood test --tag step2`，2 条 |
-| [service.blood](starter/service.blood) 的 Step 3 | 组织下单流程，实现状态映射和 API。核对回环响应、并发争购和锁外通知 | `blood test --tag step3`，3 条 |
+| [service.blood](starter/service.blood) 的 Step 3 | 组织下单流程，实现状态映射和 API。核对回环响应、并发争购、锁外通知和下单日志 | `blood test --tag step3`，4 条 |
 
 建表时，`books` 需要 `id INTEGER PRIMARY KEY`、`title TEXT`、`price_cents INTEGER` 和 `stock INTEGER`。`orders` 的主键用 `id INTEGER PRIMARY KEY AUTOINCREMENT`，另存 `book_id INTEGER`、`buyer TEXT` 和 `total_cents INTEGER`。非主键字段都要求 `NOT NULL`。服务可能多次启动，两条语句都用 `CREATE TABLE IF NOT EXISTS`。可以自行补上正文里的转换函数和 `Rejected` 类型。
 

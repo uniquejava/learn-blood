@@ -1,6 +1,7 @@
 Package {
     name: "lesson07"
     entry: "lesson07.main"
+    test_deps: [Dep { name: "epub", source: .Blood, caps: [] }]
     deps: [
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }

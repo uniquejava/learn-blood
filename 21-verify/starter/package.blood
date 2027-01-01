@@ -1,6 +1,6 @@
 Package {
     name: "lesson21"
     entry: "lesson21.main"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     test_deps: [Dep { name: "verify", source: .Blood }]
 }

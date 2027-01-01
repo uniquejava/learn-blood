@@ -335,6 +335,31 @@ provide { Store, Shipping.Express } {
 
 这就是装饰器模式。以后即使基础运费换成会员价，`Express` 仍然只做一次加法。
 
+## 谁可以增加一种运费规则？
+
+假设把结账程序交给另一家门店使用。门店的程序放在另一个包里，店长希望促销期间所有订单都只收 1 元运费。只要能看到 `lesson09.Shipping`，门店就能写出自己的实现。
+
+```rust
+namespace plugin
+
+pub layer Promotion: lesson09.Shipping {
+    fn fee(_subtotal: u64) -> u64 { 1 }
+}
+```
+
+如果总部允许各店自定运费，保留这个扩展点就好。如果总部只允许在它提供的几种规则里选，门店还要能选普通配送和包邮，却不能自己写 `Promotion`。把原来的服务声明改成下面这样。
+
+```rust
+@sealed
+pub service Shipping {
+    fn fee(subtotal: u64) -> u64
+}
+```
+
+`pub` 让门店能看到服务，`@sealed` 把定义新 `layer` 的位置限定在服务自己的包和命名空间里。原有的 `Shipping.Standard` 和 `Shipping.Free` 仍然有效。门店再声明上面的 `Promotion`，编译器就会报告 `privacy_violation`。这也意味着门店不能随手写一个假的运费服务来做测试。决定封闭接口时，测试需要的替代实现也得一起考虑。
+
+Java 的 `sealed interface` 可以用 `permits` 列出允许的实现类。这里判断的是实现写在哪里。Blood 也能用 `@sealed` 限制谁可以为 `trait` 写 `impl`，或谁可以直接构造、更新和拆开一个 `struct`。
+
 ## 动手练习
 
 这次要完成开头的收银程序。从 `learn-blood` 仓库根目录进入练习包，接下来的命令都在这个目录里运行。
@@ -407,6 +432,10 @@ blood build
 确认 7 条测试全部通过，静态检查、lint 和构建都成功。想和[参考实现](solution/main.blood)逐行对照，可以运行 `diff -u main.blood ../solution/main.blood`。两个包的测试文件有意采用不同的组织方式，分步标签只在练习包里。
 
 ## 课后挑战
+
+### 门店的促销规则能通过检查吗？
+
+在 `09-injection/` 运行 [`./lab.sh`](lab.sh)。脚本把参考程序和门店放进两个临时包，先验证门店可以定义 `Promotion`，再给总部的 `Shipping` 加上 `@sealed`。第二次检查应该只拒绝门店的实现。两个包仍然引用同一份服务声明，练习文件不会改变。
 
 ### 会员运费减半，加急费怎么算？
 

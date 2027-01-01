@@ -21,8 +21,9 @@ Workspace {
         "19-timeout/solution"
         "20-bookstore/solution"
         "21-verify/solution"
+        "22-ffi/solution"
     ]
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     grants: [
         Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }
         Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }

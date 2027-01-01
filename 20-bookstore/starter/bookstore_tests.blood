@@ -97,7 +97,7 @@ test "HTTP loopback lists books, creates an order and rejects a second order" {
     provide { std.sys.Host, std.tasks.PoolTasks, StandardShipping, FastNotifier } {
         let db = seeded_database()?
         defer std.sync.Shared.release_mutex_with(move db, { move conn => bsqlite.Database.close(move conn) })
-        provide { LiveBookstore(db, 100), BookstoreApi.Http.App, http.Call.Loopback } {
+        provide { std.Log.Sim, LiveBookstore(db, 100), BookstoreApi.Http.App, http.Call.Loopback } {
             let api = BookstoreApi.Http.Client { base: "http://local" }
             assert api.list()?.len() == 3
             assert api.get(1)?.title == "深入浅出 Blood"
@@ -110,6 +110,13 @@ test "HTTP loopback lists books, creates an order and rejects a second order" {
             assert receipt.total_cents == 7800 && receipt.notified
             assert (try api.create_order(req)) is .Err(.Response { status: 409, .. })
             assert api.get(1)?.stock == 0
+            let events = std.sim.Log.events()
+            assert events.len() == 1
+            assert events[0].msg == "order_created"
+            assert events[0].fields == [
+                std.log.OwnedField.uint("order_id", receipt.order_id),
+                std.log.OwnedField.bool("notified", true),
+            ]
         }
     }
 }
@@ -168,6 +175,26 @@ test "notification runs after unlock and timeout keeps the committed order" {
         std.sync.Shared.with_mutex(db) { mut conn =>
             assert get_book(mut conn, 3)?.stock == 0
             assert conn.query("SELECT id FROM orders")?.len() == 2
+        }
+    }
+}
+
+@tag("step3")
+test "an unconfirmed notification still belongs to a committed order" {
+    provide { std.sys.Host, std.tasks.PoolTasks, StandardShipping, SlowNotifier(200) } {
+        let db = seeded_database()?
+        defer std.sync.Shared.release_mutex_with(move db, { move conn => bsqlite.Database.close(move conn) })
+        provide { std.Log.Sim, LiveBookstore(db, 30) } {
+            let receipt = BookstoreApi.create_order(OrderRequest { book_id: 3, buyer: "Bob" })?
+            assert !receipt.notified
+            assert BookstoreApi.get(3)?.stock == 1
+            let events = std.sim.Log.events()
+            assert events.len() == 1
+            assert events[0].msg == "order_created"
+            assert events[0].fields == [
+                std.log.OwnedField.uint("order_id", receipt.order_id),
+                std.log.OwnedField.bool("notified", false),
+            ]
         }
     }
 }

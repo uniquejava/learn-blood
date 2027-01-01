@@ -1,0 +1,14 @@
+namespace lesson07
+
+@tag("epub")
+test "a book keeps its title when it reaches the catalog" {
+    let page = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>序</title></head><body><p>你好</p></body></html>"#
+    let data = epub.encode(epub.Metadata { title: "山与海", language: "zh" }, [
+        epub.Chapter.Input { title: "序", xhtml: page }
+    ])?
+    let book = epub.Book.open(data)?
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let states = demo(book.metadata().title)?
+        assert states == ["山与海", "Blood 2", "(empty)"]
+    }
+}

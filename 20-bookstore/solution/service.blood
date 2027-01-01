@@ -38,7 +38,7 @@ pub service BookstoreApi {
 }
 
 pub layer LiveBookstore(db: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>,
-    notify_timeout_ms: i64): BookstoreApi needs { Shipping, Notifier, std.tasks.Tasks, std.sys.Fs } {
+    notify_timeout_ms: i64): BookstoreApi needs { Shipping, Notifier, std.tasks.Tasks, std.sys.Fs, std.Log } {
     fn list() -> Vec<Book> fails { StoreError } {
         std.sync.Shared.with_mutex(db) { mut conn => list_books(mut conn)? }
     }
@@ -48,6 +48,11 @@ pub layer LiveBookstore(db: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>,
     }
 
     fn create_order(req: OrderRequest) -> OrderReceipt fails { StoreError } {
-        place_order(db, req, notify_timeout_ms, false)?
+        let receipt = place_order(db, req, notify_timeout_ms, false)?
+        std.Log.info("order_created", [
+            .Uint("order_id", receipt.order_id),
+            .Bool("notified", receipt.notified),
+        ])
+        receipt
     }
 }

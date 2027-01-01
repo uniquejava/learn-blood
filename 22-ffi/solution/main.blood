@@ -1,0 +1,19 @@
+namespace lesson22
+
+pub extern service Shipping {
+    fn fee(subtotal: u64) -> u64 = "shipping_fee"
+}
+
+@export("checkout_total")
+pub fn total(subtotal: u64) -> u64 needs { Shipping } {
+    if subtotal == 0 { return 0 }
+    subtotal + Shipping.fee(subtotal)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { Shipping } {
+        for amount in [0u64, 99u64, 100u64] {
+            std.sys.Stdio.write_out("书款 $amount 元，实付 ${total(amount)} 元\n")?
+        }
+    }
+}

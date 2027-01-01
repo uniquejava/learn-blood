@@ -93,7 +93,7 @@ blood test --list
 blood test --tag step1
 ```
 
-起点能通过静态检查，列出两条测试。最后一条命令选中一条测试，由于 `read_title` 暂时返回空字符串，测试会在检查缺失结果时失败。
+起点能通过静态检查，列出三条测试。最后一条命令选中一条测试，由于 `read_title` 暂时返回空字符串，测试会在检查缺失结果时失败。
 
 | 位置 | 完成后的行为 | 验证 |
 |---|---|---|
@@ -101,7 +101,7 @@ blood test --tag step1
 | `TODO(Step 2)` · `demo` | 每次写操作后都调用 `read_title`。测试传入带单引号的 `"O'Reilly"`，期望得到 `["O'Reilly", "Blood 2", "(empty)"]` | `blood test --tag step2`，1 条通过 |
 | `TODO(Step 3)` · `main` | 提供时钟、随机数服务和内存数据库，调用 `demo("Blood")`，用 `" -> "` 连接三项后输出 | `blood run`，显示开头那一行 |
 
-检查整个练习包。应有两条测试通过，其余命令也应成功。
+检查整个练习包。应有三条测试通过，其余命令也应成功。
 
 ```sh
 blood test
@@ -111,6 +111,24 @@ blood build
 ```
 
 可以用 `diff -u main.blood ../solution/main.blood` 查看[参考实现](solution/main.blood)的三个函数。两边使用相同的分步测试。
+
+### 把电子书里的书名写进目录
+
+店员拿到一本 `001.epub`，文件名里没有书名。书的封面写着《山与海》，第一章的标题是「序」。登记时该读哪个字段？
+
+[第三条测试](starter/epub_tests.blood)先用 `epub.encode` 在内存里做了一本只有一章的电子书，把「山与海」写入整本书的 `title`，把「序」写入章节的 `title`。`data` 就是生成的 EPUB 文件内容。接下来把它当作刚收到的文件来读。
+
+```rust
+let book = epub.Book.open(data)?
+provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+    let states = demo(book.metadata().title)?
+    assert states == ["山与海", "Blood 2", "(empty)"]
+}
+```
+
+`metadata()` 取出整本书的书目信息。只换了传给 `demo` 的字符串，原来的 SQL 和参数绑定都可以照用。这里为了检验插入、改名、下架三个步骤，最后仍会删掉记录。做真正的导入器时要把插入那一步单独留下。
+
+在练习包运行 `blood test --tag epub`。试着只改章节标题，第一次查询应该仍然得到「山与海」。再改整本书的标题，看看哪条断言会失败。`epub` 放在 `test_deps` 里，只有测试需要它。想一次登记多本书，可以继续做[电子书入库练习](../ROADMAP.md#从电子书文件建立目录)。
 
 ### 一次查询两本书
 

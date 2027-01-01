@@ -1,0 +1,9 @@
+Package {
+    name: "lesson22"
+    entry: "lesson22.main"
+    toolchain: "0.0.30"
+    ffi: Ffi {
+        symbols: ["shipping_fee"]
+        // TODO(Step 1): 编译承运商提供的 shipping.c。
+    }
+}

@@ -1,0 +1,27 @@
+namespace lesson22
+
+@tag("step1")
+test "the carrier quotes the full fee below the threshold" {
+    provide { Shipping } {
+        assert Shipping.fee(0) == 6
+        assert Shipping.fee(99) == 6
+        assert Shipping.fee(100) == 0
+    }
+}
+
+@tag("step2")
+test "an empty cart has nothing to ship" {
+    provide { Shipping } {
+        assert total(0) == 0
+    }
+}
+
+@tag("step2")
+test "checkout includes shipping exactly once" {
+    provide { Shipping } {
+        assert total(1) == 7
+        assert total(99) == 105
+        assert total(100) == 100
+        assert total(std.u64.MAX) == std.u64.MAX
+    }
+}
